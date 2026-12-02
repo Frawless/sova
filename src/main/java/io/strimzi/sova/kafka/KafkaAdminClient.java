@@ -4,6 +4,9 @@
  */
 package io.strimzi.sova.kafka;
 
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Properties;
 
 import org.apache.kafka.clients.CommonClientConfigs;
@@ -43,6 +46,68 @@ public class KafkaAdminClient {
             props.getProperty(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG), config.getTopicPattern(),
             config.getGroupPattern(), config.getCollectIntervalMs());
         return Admin.create(props);
+    }
+
+    /**
+     * Creates a pool of {@link Admin} instances from the given config.
+     *
+     * <p>An Admin client keeps one connection per broker and sends one request at a time on it,
+     * so requests from one client queue per broker. The collectors split their large calls across
+     * the pool, so that with {@code size} clients up to {@code size} requests run per broker at
+     * once. A pool of one issues exactly the requests a single client did.
+     *
+     * <p>When the configuration sets {@code client.id}, every client gets it with an index
+     * suffix, so that their metrics and JMX registrations do not clash. When it is not set, Kafka
+     * generates a distinct id per client anyway.
+     *
+     * @param config application configuration
+     * @param size   number of clients, at least 1
+     * @return the clients; if creating one of them fails, those already created are closed
+     */
+    public static List<Admin> createPool(SovaConfig config, int size) {
+        if (size < 1) {
+            throw new IllegalArgumentException("Admin client pool size must be at least 1, was " + size);
+        }
+        if (size == 1) {
+            return List.of(create(config));
+        }
+        Properties base = buildProperties(config);
+        String clientId = base.getProperty(CommonClientConfigs.CLIENT_ID_CONFIG);
+        LOGGER.info("Creating {} Kafka AdminClients for bootstrap: {} (topic.regex={}, group.regex={}, collect.interval={}ms)",
+            size, base.getProperty(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG), config.getTopicPattern(),
+            config.getGroupPattern(), config.getCollectIntervalMs());
+        List<Admin> admins = new ArrayList<>(size);
+        try {
+            for (int i = 0; i < size; i++) {
+                Properties props = new Properties();
+                props.putAll(base);
+                if (clientId != null) {
+                    props.setProperty(CommonClientConfigs.CLIENT_ID_CONFIG, clientId + "-" + i);
+                }
+                admins.add(Admin.create(props));
+            }
+        } catch (RuntimeException e) {
+            closeAll(admins, Duration.ZERO);
+            throw e;
+        }
+        return List.copyOf(admins);
+    }
+
+    /**
+     * Closes every client, all within one shared timeout rather than one timeout each.
+     *
+     * @param admins  the clients to close
+     * @param timeout how long all of them together may take
+     */
+    public static void closeAll(List<Admin> admins, Duration timeout) {
+        long deadlineNs = System.nanoTime() + timeout.toNanos();
+        for (Admin admin : admins) {
+            try {
+                admin.close(Duration.ofNanos(Math.max(0, deadlineNs - System.nanoTime())));
+            } catch (RuntimeException e) {
+                LOGGER.warn("Closing a Kafka AdminClient failed", e);
+            }
+        }
     }
 
     /**

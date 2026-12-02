@@ -12,12 +12,14 @@ import java.util.concurrent.Executors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 
 import io.prometheus.metrics.config.PrometheusProperties;
 import io.prometheus.metrics.exporter.httpserver.HttpErrorHandlingPolicy;
 import io.prometheus.metrics.exporter.httpserver.MetricsHandler;
 import io.prometheus.metrics.model.registry.PrometheusRegistry;
+import io.strimzi.sova.metrics.MetricsRegistry;
 
 
 /**
@@ -60,12 +62,7 @@ public final class HttpServers implements AutoCloseable {
      * @throws IOException if either port cannot be bound
      */
     public static HttpServers start(int metricsPort, int managementPort, PrometheusRegistry registry) throws IOException {
-        hardenJdkHttpServerDefaults();
-
-        HttpServer metrics = HttpServer.create(new InetSocketAddress(metricsPort), 0);
-        metrics.createContext(
-            "/metrics",
-            new MetricsHandler(
+        return start(metricsPort, managementPort, new MetricsHandler(
                 PrometheusProperties.get(),
                 registry,
                 // Generic 500 body — never leak stack traces to scrape clients. Details go to
@@ -73,8 +70,31 @@ public final class HttpServers implements AutoCloseable {
                 HttpErrorHandlingPolicy.builder()
                     .errorReporter(e -> LOGGER.warn("Prometheus scrape failed", e))
                     .build()
-            )
-        );
+            ));
+    }
+
+    /**
+     * Creates and starts both listeners, serving {@code /metrics} from the response the registry
+     * prepares once per cycle, see {@link PrerenderedMetricsHandler}.
+     *
+     * @param metricsPort    port for {@code /metrics}; {@code 0} binds an ephemeral port
+     * @param managementPort port for {@code /healthy} and {@code /ready}; {@code 0} binds an ephemeral port
+     * @param registry       a registry created with pre-rendering on
+     * @return the started listeners
+     * @throws IOException if either port cannot be bound
+     */
+    public static HttpServers start(int metricsPort, int managementPort, MetricsRegistry registry) throws IOException {
+        if (registry.rendered() == null) {
+            throw new IllegalArgumentException("The registry does not pre-render the scrape response");
+        }
+        return start(metricsPort, managementPort, new PrerenderedMetricsHandler(registry));
+    }
+
+    private static HttpServers start(int metricsPort, int managementPort, HttpHandler metricsHandler) throws IOException {
+        hardenJdkHttpServerDefaults();
+
+        HttpServer metrics = HttpServer.create(new InetSocketAddress(metricsPort), 0);
+        metrics.createContext("/metrics", metricsHandler);
         ExecutorService metricsExecutor = Executors.newVirtualThreadPerTaskExecutor();
         metrics.setExecutor(metricsExecutor);
         metrics.start();

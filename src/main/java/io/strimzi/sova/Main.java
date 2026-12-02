@@ -6,6 +6,7 @@ package io.strimzi.sova;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -39,6 +40,7 @@ public class Main {
     private static final Logger LOGGER = LoggerFactory.getLogger(Main.class);
 
     private static final Duration SHUTDOWN_TIMEOUT = Duration.ofSeconds(5);
+    private static final int DEFAULT_ADMIN_POOL_SIZE = 4;
 
     /**
      * Private constructor — utility class, not to be instantiated.
@@ -61,9 +63,16 @@ public class Main {
         // Kafka client properties, never their values, which can carry credentials.
         LOGGER.info(config.toString());
 
-        Admin admin = KafkaAdminClient.create(config);
-        MetricsRegistry registry = new MetricsRegistry(buildInfo);
-        MetricsCollector collector = new MetricsCollector(admin, registry, config);
+        // Proof of concept toggle, not part of SovaConfig: how many Admin clients the collection
+        // splits its large calls over, 1 for a single client as before
+        int adminPoolSize = adminPoolSize(System.getenv("STRIMZI_ADMIN_CLIENT_POOL_SIZE"));
+        List<Admin> admins = KafkaAdminClient.createPool(config, adminPoolSize);
+        // Proof of concept toggle, not part of SovaConfig: render the scrape response once per
+        // cycle (default), or on every scrape as before with STRIMZI_PRERENDER_METRICS=false
+        boolean prerender = !"false".equalsIgnoreCase(System.getenv("STRIMZI_PRERENDER_METRICS"));
+        LOGGER.info("Pre-rendering of the scrape response: {}", prerender);
+        MetricsRegistry registry = new MetricsRegistry(buildInfo, prerender);
+        MetricsCollector collector = new MetricsCollector(admins, registry, config);
 
         ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
         // Fixed delay, not fixed rate: a cycle makes several sequential AdminClient calls, each
@@ -76,14 +85,15 @@ public class Main {
                 config.getCollectIntervalMs(),
                 TimeUnit.MILLISECONDS);
 
-        HttpServers servers = HttpServers.start(
-                config.getMetricsPort(), config.getManagementPort(), registry.prometheusRegistry());
+        HttpServers servers = prerender
+                ? HttpServers.start(config.getMetricsPort(), config.getManagementPort(), registry)
+                : HttpServers.start(config.getMetricsPort(), config.getManagementPort(), registry.prometheusRegistry());
 
         Runtime.getRuntime().addShutdownHook(
-                new Thread(() -> shutdown(servers, scheduler, admin), "sova-shutdown"));
+                new Thread(() -> shutdown(servers, scheduler, admins), "sova-shutdown"));
     }
 
-    private static void shutdown(HttpServers servers, ScheduledExecutorService scheduler, Admin admin) {
+    private static void shutdown(HttpServers servers, ScheduledExecutorService scheduler, List<Admin> admins) {
         LOGGER.info("Shutting down...");
         servers.close();
         scheduler.shutdownNow();
@@ -94,6 +104,21 @@ public class Main {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        admin.close(SHUTDOWN_TIMEOUT);
+        KafkaAdminClient.closeAll(admins, SHUTDOWN_TIMEOUT);
+    }
+
+    private static int adminPoolSize(String value) {
+        if (value == null || value.isBlank()) {
+            return DEFAULT_ADMIN_POOL_SIZE;
+        }
+        try {
+            int size = Integer.parseInt(value.trim());
+            if (size >= 1) {
+                return size;
+            }
+        } catch (NumberFormatException e) {
+            // reported below
+        }
+        throw new IllegalArgumentException("STRIMZI_ADMIN_CLIENT_POOL_SIZE must be a positive integer, was " + value);
     }
 }

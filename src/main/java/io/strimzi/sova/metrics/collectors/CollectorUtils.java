@@ -4,7 +4,10 @@
  */
 package io.strimzi.sova.metrics.collectors;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
@@ -41,6 +44,29 @@ final class CollectorUtils {
         return exclude.isEmpty() || !exclude.get()
             .matcher(value)
             .matches();
+    }
+
+    /**
+     * Splits items into at most {@code n} chunks of nearly equal size, one per Admin client of
+     * the pool, dealt round robin so that a run of large topics or busy groups is spread over the
+     * chunks. No chunk is empty, so there are fewer than {@code n} when there are fewer items.
+     *
+     * @param items the items to split
+     * @param n     the number of chunks wanted, at least 1
+     * @param <T>   item type
+     * @return the chunks, none of them empty; no chunk at all for no items
+     */
+    static <T> List<List<T>> chunks(Collection<T> items, int n) {
+        int count = Math.min(n, items.size());
+        List<List<T>> chunks = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            chunks.add(new ArrayList<>(items.size() / count + 1));
+        }
+        int i = 0;
+        for (T item : items) {
+            chunks.get(i++ % count).add(item);
+        }
+        return chunks;
     }
 
     /**

@@ -5,6 +5,7 @@
 package io.strimzi.sova.metrics.collectors;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -39,6 +40,17 @@ class CollectorUtilsTest {
                 "exclude must win over include");
         assertTrue(CollectorUtils.matches("__consumer_offsets", ALL, Optional.empty()),
                 "an absent exclude must exclude nothing");
+    }
+
+    @Test
+    void chunksDealsItemsRoundRobinWithoutEmptyChunks() {
+        assertEquals(List.of(List.of(1, 4, 7), List.of(2, 5), List.of(3, 6)),
+                CollectorUtils.chunks(List.of(1, 2, 3, 4, 5, 6, 7), 3));
+        assertEquals(List.of(List.of(1), List.of(2)), CollectorUtils.chunks(List.of(1, 2), 4),
+                "fewer items than clients must not make empty chunks");
+        assertEquals(List.of(List.of(1, 2, 3)), CollectorUtils.chunks(List.of(1, 2, 3), 1),
+                "one client gets everything, as a single client did before the pool");
+        assertEquals(List.of(), CollectorUtils.chunks(List.<Integer>of(), 3));
     }
 
     @Test

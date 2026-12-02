@@ -38,7 +38,7 @@ class MetricsCollectorThreadingTest {
     void anErrorInOneCycleDoesNotStopTheSchedule() throws InterruptedException {
         AtomicInteger runs = new AtomicInteger();
         CountDownLatch secondCycleRan = new CountDownLatch(1);
-        MetricsCollector collector = new MetricsCollector(null, new MetricsRegistry(), CONFIG) {
+        MetricsCollector collector = new MetricsCollector((Admin) null, new MetricsRegistry(), CONFIG) {
             @Override
             void collectInternal() {
                 if (runs.incrementAndGet() == 1) {
@@ -66,7 +66,7 @@ class MetricsCollectorThreadingTest {
      */
     @Test
     void anInterruptedCycleRestoresTheInterruptFlag() {
-        MetricsCollector collector = new MetricsCollector(null, new MetricsRegistry(), CONFIG) {
+        MetricsCollector collector = new MetricsCollector((Admin) null, new MetricsRegistry(), CONFIG) {
             @Override
             void collectInternal() throws InterruptedException {
                 throw new InterruptedException("simulated shutdown");
@@ -133,7 +133,7 @@ class MetricsCollectorThreadingTest {
     @Test
     void failedCycleIncrementsFailureCounter() throws IOException {
         MetricsRegistry registry = new MetricsRegistry();
-        MetricsCollector collector = new MetricsCollector(null, registry, CONFIG);
+        MetricsCollector collector = new MetricsCollector((Admin) null, registry, CONFIG);
 
         collector.collect();
         collector.collect();
@@ -149,7 +149,7 @@ class MetricsCollectorThreadingTest {
     @Test
     void successfulCycleDoesNotIncrementFailureCounter() throws IOException {
         MetricsRegistry registry = new MetricsRegistry();
-        MetricsCollector collector = new MetricsCollector(null, registry, CONFIG) {
+        MetricsCollector collector = new MetricsCollector((Admin) null, registry, CONFIG) {
             @Override
             void collectInternal() {
                 // returns normally: a successful cycle
@@ -169,7 +169,7 @@ class MetricsCollectorThreadingTest {
     @Test
     void interruptedCycleIsNotCountedAsFailure() throws IOException {
         MetricsRegistry registry = new MetricsRegistry();
-        MetricsCollector collector = new MetricsCollector(null, registry, CONFIG) {
+        MetricsCollector collector = new MetricsCollector((Admin) null, registry, CONFIG) {
             @Override
             void collectInternal() throws InterruptedException {
                 throw new InterruptedException("simulated shutdown");
