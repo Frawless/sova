@@ -77,6 +77,7 @@ public class KafkaAdminClient {
             size, base.getProperty(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG), config.getTopicPattern(),
             config.getGroupPattern(), config.getCollectIntervalMs());
         List<Admin> admins = new ArrayList<>(size);
+        boolean created = false;
         try {
             for (int i = 0; i < size; i++) {
                 Properties props = new Properties();
@@ -86,11 +87,14 @@ public class KafkaAdminClient {
                 }
                 admins.add(Admin.create(props));
             }
-        } catch (RuntimeException e) {
-            closeAll(admins, Duration.ZERO);
-            throw e;
+            created = true;
+            return List.copyOf(admins);
+        } finally {
+            // A failed creation leaves no client behind; the exception propagates as it was
+            if (!created) {
+                closeAll(admins, Duration.ZERO);
+            }
         }
-        return List.copyOf(admins);
     }
 
     /**

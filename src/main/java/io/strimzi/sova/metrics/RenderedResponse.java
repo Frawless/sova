@@ -117,8 +117,9 @@ public record RenderedResponse(byte[] deflate, int crc, long uncompressedBytes, 
         long size = uncompressedBytes + tail.length();
         byte[] trailer = new byte[GZIP_TRAILER_BYTES];
         for (int i = 0; i < 4; i++) {
-            trailer[i] = (byte) (crc32 >>> (8 * i));
-            trailer[4 + i] = (byte) (size >>> (8 * i));
+            // Little-endian; the cast keeps only the low byte, so >> and >>> give the same result
+            trailer[i] = (byte) (crc32 >> (8 * i));
+            trailer[4 + i] = (byte) (size >> (8 * i));
         }
         out.write(trailer);
     }

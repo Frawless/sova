@@ -108,6 +108,8 @@ The `process_*` and `jvm_*` families are exported too.
 | `STRIMZI_METRICS_PORT`                     | `9404`       | Port for `/metrics` endpoint; must differ from `STRIMZI_MANAGEMENT_PORT`                                                  |
 | `STRIMZI_MANAGEMENT_PORT`                  | `8080`       | Port for `/healthy` and `/ready` endpoints                                                                                |
 | `STRIMZI_COLLECT_INTERVAL_MS`              | `30000`      | Metrics collection interval in milliseconds                                                                               |
+| `STRIMZI_ADMIN_CLIENT_POOL_SIZE`           | `4`          | Number of Kafka Admin clients (1-32) the large describe and offset calls are split over; `1` uses a single client        |
+| `STRIMZI_PRERENDER_METRICS`                | `true`       | Render the `/metrics` response once per collection cycle (`true`) or on every scrape (`false`)                            |
 | `STRIMZI_LOG_LEVEL`                        | `INFO`       | Root log level                                                                                                            |
 | `STRIMZI_AC_LOG_LEVEL`                     | `WARN`       | Log level for the `org.apache.kafka` logger                                                                               |
 

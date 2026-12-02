@@ -16,4 +16,12 @@
          copied. -->
     <Bug pattern="EI_EXPOSE_REP2"/>
   </Match>
+  <Match>
+    <!-- MetricsCollector rejects an empty list of Admin clients in its constructor. It is not
+         final because MetricsCollectorThreadingTest overrides collectInternal() to simulate failing
+         cycles. The class has no finalizer and holds nothing a partially built instance could leak,
+         so the finalizer attack this pattern guards against does not apply. -->
+    <Class name="io.strimzi.sova.metrics.collectors.MetricsCollector"/>
+    <Bug pattern="CT_CONSTRUCTOR_THROW"/>
+  </Match>
 </FindBugsFilter>

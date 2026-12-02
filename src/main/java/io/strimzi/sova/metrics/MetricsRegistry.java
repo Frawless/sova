@@ -32,7 +32,7 @@ import io.prometheus.metrics.model.snapshots.MetricSnapshots;
  * process-level series registered directly on the registry, not part of {@link MetricSnapshot}, so
  * invariant 6 (a scrape serves exactly one cycle) applies only to the Kafka series.
  */
-public class MetricsRegistry {
+public final class MetricsRegistry {
     private static final Logger LOGGER = LoggerFactory.getLogger(MetricsRegistry.class);
 
     /**
