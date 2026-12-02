@@ -62,7 +62,7 @@
     <!-- Mockito: the subclass mock maker is enough for the interfaces and non-final classes the
          tests stub, and unlike the default inline one it needs no Java agent attached. The
          reflection member accessor (src/test/resources/mockito-extensions) avoids the agent too. -->
-    <mockito.version>5.24.0</mockito.version>
+    <mockito.version>5.25.0</mockito.version>
 
     <!-- Strimzi test container -->
     <strimzi.test.container.version>0.118.0</strimzi.test.container.version>
