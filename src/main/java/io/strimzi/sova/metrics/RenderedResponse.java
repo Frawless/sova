@@ -39,6 +39,18 @@ public record RenderedResponse(byte[] deflate, int crc, long uncompressedBytes, 
     private static final int BUFFER = 64 * 1024;
 
     /**
+     * Writes the text of a response.
+     */
+    @FunctionalInterface
+    public interface TextSource {
+        /**
+         * @param out where to write the text; not to be closed
+         * @throws IOException if writing fails
+         */
+        void writeTo(OutputStream out) throws IOException;
+    }
+
+    /**
      * Renders metric families into compressed Prometheus text. The text is streamed into the
      * compressor, so the uncompressed text is never held in memory as a whole.
      *
@@ -47,12 +59,25 @@ public record RenderedResponse(byte[] deflate, int crc, long uncompressedBytes, 
      * @return the rendered response
      */
     public static RenderedResponse render(MetricSnapshots families, long collectedAtMs) {
+        return render(out -> PrometheusTextFormatWriter.create().write(out, families, EscapingScheme.DEFAULT),
+                collectedAtMs);
+    }
+
+    /**
+     * Compresses the text a source writes. The text is streamed into the compressor, so it is never
+     * held in memory as a whole.
+     *
+     * @param text          writes the text
+     * @param collectedAtMs collection time of the cycle it comes from
+     * @return the rendered response
+     */
+    public static RenderedResponse render(TextSource text, long collectedAtMs) {
         // Fastest level: the response is rendered once per cycle, and on a large cluster the level
         // decides whether that takes seconds or tens of seconds, for a somewhat larger body
         Deflater deflater = new Deflater(Deflater.BEST_SPEED, true);
         try {
             DeflatingOutputStream out = new DeflatingOutputStream(deflater);
-            PrometheusTextFormatWriter.create().write(out, families, EscapingScheme.DEFAULT);
+            text.writeTo(out);
             out.syncFlush();
             return new RenderedResponse(out.compressed.toByteArray(), (int) out.crc.getValue(), out.count, collectedAtMs);
         } catch (IOException e) {

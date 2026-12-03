@@ -239,7 +239,12 @@ public final class MetricsRegistry {
      * @return the prepared response
      */
     public RenderedResponse render(MetricSnapshot snapshot) {
-        return RenderedResponse.render(MetricsSnapshotRenderer.from(snapshot, infoSnapshot), snapshot.collectedAtMs());
+        MetricSnapshots sovaFamilies = MetricsSnapshotRenderer.sovaFamilies(snapshot, infoSnapshot);
+        return RenderedResponse.render(out -> {
+            // Written straight from the snapshot: building the library's object model of every
+            // series first is most of the cost of a render on a large cluster
+            SnapshotTextWriter.write(snapshot, sovaFamilies, out);
+        }, snapshot.collectedAtMs());
     }
 
     /**
