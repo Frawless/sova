@@ -4,8 +4,8 @@ description: >
   cycles against real clusters of up to 168k partitions and 2.5M lag series. Fails when any check
   fails, such as a cycle over its scenario's limit. Publishes the JUnit results and archives the
   results, with the JFR profiles of Sova and the brokers, whether the run passed or not.
-  The summary compares the results with those of the latest successful build of the default branch.
-  The repository must be checked out before, and the calling job needs the checks: write permission
+  The summary compares the results with those of the latest successful build of baselineBranch, and
+  the job fails when they are significantly worse, see summary.sh. The repository must be checked out before, and the calling job needs the checks: write permission
   for the JUnit results and actions: read for the results to compare with.
 
 inputs:
@@ -25,6 +25,14 @@ inputs:
     description: "Names this run in the test report, the summary and the archived results, which must be unique per workflow run"
     required: false
     default: "all"
+  baselineBranch:
+    description: "The branch whose latest successful build to compare with: the default branch when empty, any branch when *"
+    required: false
+    default: ""
+  maxRegressionPercent:
+    description: "How much worse than the baseline's a result may be, in percent, before the job fails"
+    required: false
+    default: "25"
 
 runs:
   using: "composite"
@@ -52,7 +60,7 @@ runs:
         mvn -B verify -Pfailsafe -Dskip.surefire=true -Djacoco.skip=true -DargLine=-Xmx6g \
           -Dit.test="$TESTS" -Dsova.perf=true -Dsova.perf.scenario="$SCENARIO" 2>&1 | tee perf.log
 
-    # The same results of the latest successful build of the default branch, to compare with. There
+    # The same results of the latest successful build to compare with, from baselineBranch. There
     # are none when that build has no perf results, such as one older than the artifacts' retention.
     - name: Download the results to compare with
       id: baseline
@@ -63,14 +71,17 @@ runs:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
         WORKFLOW_REF: ${{ github.workflow_ref }}
-        BRANCH: ${{ github.event.repository.default_branch }}
+        BRANCH: ${{ inputs.baselineBranch || github.event.repository.default_branch }}
         NAME: ${{ inputs.name }}
       run: |
         # owner/repo/.github/workflows/build.yml@refs/... gives build.yml
         workflow=${WORKFLOW_REF%%@*}
         workflow=${workflow##*/}
-        run=$(gh run list --workflow "$workflow" --branch "$BRANCH" --event push --status success \
-          --limit 1 --json databaseId,url --jq '.[] | "\(.databaseId) \(.url)"')
+        filter=(--workflow "$workflow" --status success --limit 1)
+        if [ "$BRANCH" != "*" ]; then
+          filter+=(--branch "$BRANCH" --event push)
+        fi
+        run=$(gh run list "${filter[@]}" --json databaseId,url --jq '.[] | "\(.databaseId) \(.url)"')
         if [ -z "$run" ]; then
           echo "No successful build of $BRANCH to compare with"
           exit 0
@@ -85,7 +96,23 @@ runs:
         NAME: ${{ inputs.name }}
         SUMMARY: ${{ github.action_path }}/summary.sh
         BASELINE_URL: ${{ steps.baseline.outputs.run-url }}
+        MAX_REGRESSION_PERCENT: ${{ inputs.maxRegressionPercent }}
+        REGRESSIONS_FILE: perf-regressions.txt
       run: bash "$SUMMARY" "$NAME" . perf-baseline "$BASELINE_URL" >> "$GITHUB_STEP_SUMMARY"
+
+    # After the summary, which shows them in context; the results are published and archived anyway
+    - name: Check for regressions
+      if: ${{ always() }}
+      shell: bash
+      env:
+        BASELINE_URL: ${{ steps.baseline.outputs.run-url }}
+      run: |
+        if [ -s perf-regressions.txt ]; then
+          while IFS= read -r regression; do
+            echo "::error title=Perf regression::$regression, compared with $BASELINE_URL"
+          done < perf-regressions.txt
+          exit 1
+        fi
 
     - name: Publish test results
       if: ${{ always() }}
