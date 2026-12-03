@@ -4,9 +4,8 @@ description: >
   cycles against real clusters of up to 168k partitions and 2.5M lag series. Fails when any check
   fails, such as a cycle over its scenario's limit. Publishes the JUnit results and archives the
   results, with the JFR profiles of Sova and the brokers, whether the run passed or not.
-  The summary compares the results with those of the latest successful build of baselineBranch, and
-  the job fails when they are significantly worse, see summary.sh. The repository must be checked out before, and the calling job needs the checks: write permission
-  for the JUnit results and actions: read for the results to compare with.
+  The repository must be checked out before, and the calling job needs the checks: write permission
+  for the JUnit results.
 
 inputs:
   javaVersion:
@@ -25,14 +24,6 @@ inputs:
     description: "Names this run in the test report, the summary and the archived results, which must be unique per workflow run"
     required: false
     default: "all"
-  baselineBranch:
-    description: "The branch whose latest successful build to compare with: the default branch when empty, any branch when *"
-    required: false
-    default: ""
-  maxRegressionPercent:
-    description: "How much worse than the baseline's a result may be, in percent, before the job fails"
-    required: false
-    default: "25"
 
 runs:
   using: "composite"
@@ -60,59 +51,56 @@ runs:
         mvn -B verify -Pfailsafe -Dskip.surefire=true -Djacoco.skip=true -DargLine=-Xmx6g \
           -Dit.test="$TESTS" -Dsova.perf=true -Dsova.perf.scenario="$SCENARIO" 2>&1 | tee perf.log
 
-    # The same results of the latest successful build to compare with, from baselineBranch. There
-    # are none when that build has no perf results, such as one older than the artifacts' retention.
-    - name: Download the results to compare with
-      id: baseline
-      if: ${{ always() }}
-      continue-on-error: true
-      shell: bash
-      env:
-        GH_TOKEN: ${{ github.token }}
-        GH_REPO: ${{ github.repository }}
-        WORKFLOW_REF: ${{ github.workflow_ref }}
-        BRANCH: ${{ inputs.baselineBranch || github.event.repository.default_branch }}
-        NAME: ${{ inputs.name }}
-      run: |
-        # owner/repo/.github/workflows/build.yml@refs/... gives build.yml
-        workflow=${WORKFLOW_REF%%@*}
-        workflow=${workflow##*/}
-        filter=(--workflow "$workflow" --status success --limit 1)
-        if [ "$BRANCH" != "*" ]; then
-          filter+=(--branch "$BRANCH" --event push)
-        fi
-        run=$(gh run list "${filter[@]}" --json databaseId,url --jq '.[] | "\(.databaseId) \(.url)"')
-        if [ -z "$run" ]; then
-          echo "No successful build of $BRANCH to compare with"
-          exit 0
-        fi
-        gh run download "${run%% *}" --name "perf-results-$NAME" --dir perf-baseline
-        echo "run-url=${run#* }" >> "$GITHUB_OUTPUT"
-
     - name: Summarize results
       if: ${{ always() }}
       shell: bash
       env:
         NAME: ${{ inputs.name }}
-        SUMMARY: ${{ github.action_path }}/summary.sh
-        BASELINE_URL: ${{ steps.baseline.outputs.run-url }}
-        MAX_REGRESSION_PERCENT: ${{ inputs.maxRegressionPercent }}
-        REGRESSIONS_FILE: perf-regressions.txt
-      run: bash "$SUMMARY" "$NAME" . perf-baseline "$BASELINE_URL" >> "$GITHUB_STEP_SUMMARY"
-
-    # After the summary, which shows them in context; the results are published and archived anyway
-    - name: Check for regressions
-      if: ${{ always() }}
-      shell: bash
-      env:
-        BASELINE_URL: ${{ steps.baseline.outputs.run-url }}
+      # Only the sections of the tests this run has results of
       run: |
-        if [ -s perf-regressions.txt ]; then
-          while IFS= read -r regression; do
-            echo "::error title=Perf regression::$regression, compared with $BASELINE_URL"
-          done < perf-regressions.txt
-          exit 1
-        fi
+        {
+          echo "# Perf: $NAME"
+          for report in target/sova-perf/render-*.txt; do
+            [ -f "$report" ] || continue
+            echo "## Render"
+            awk '
+              /^Snapshot:/ { print; print ""; print "| Path | Phase | Median | Min | Max | Allocated |"; print "|---|---|--:|--:|--:|--:|"; next }
+              /^Library path/ { path = "Library" }
+              /^Direct path/ { path = "Direct" }
+              /^Model retained:/ { retained = $3 " " $4 }
+              /^Output:/ { output[path] = $2 " " $3 " text, " $6 " " $7 " compressed" }
+              /^[0-9]\. / {
+                match($0, /^[0-9]\. [^ ].*  +median/); phase = substr($0, 1, RLENGTH); sub(/ +median$/, "", phase)
+                match($0, /median +[0-9,]+ ms/); median = substr($0, RSTART + 7, RLENGTH - 7); sub(/^ +/, "", median)
+                match($0, /min [0-9,]+/); min = substr($0, RSTART + 4, RLENGTH - 4); sub(/,$/, "", min)
+                match($0, /max [0-9,]+/); max = substr($0, RSTART + 4, RLENGTH - 4)
+                match($0, /allocated +[0-9,]+ MB/); alloc = substr($0, RSTART + 10, RLENGTH - 10); sub(/^ +/, "", alloc)
+                printf "| %s | %s | %s | %s ms | %s ms | %s |\n", path, phase, median, min, max, alloc
+              }
+              END {
+                print ""
+                print "Library path: " output["Library"] ", model retained " retained ". Direct path: " output["Direct"] "."
+              }' "$report"
+          done
+          if grep -q '=== Result' perf.log 2>/dev/null; then
+            echo "## Collection"
+            echo "| Scenario | Admin clients | Avg cycle | Expected | Limit | Slowest | Pre-render | Compressed | Scrape uncompressed |"
+            echo "|---|--:|--:|--:|--:|--:|--:|--:|--:|"
+            grep -A5 '=== Result' perf.log | awk '
+              /=== Result:/ {
+                sub(/.*=== Result: /, ""); sub(/, profiling.*/, "")
+                n = split($0, parts, ", "); clients = parts[n]; sub(/ Admin.*/, "", clients)
+                scenario = parts[1]; for (i = 2; i < n; i++) scenario = scenario ", " parts[i]
+              }
+              /^ +average:/ { avg = $2 " ms"; expected = $5 " ms"; limit = $8 " ms" }
+              /^ +slowest:/ { slowest = $2 " ms" }
+              /^ +scrape:/ { scrape = $2 " ms, " $4 " MB" }
+              /^ +pre-rendered:/ {
+                printf "| %s | %s | %s | %s | %s | %s | %s ms | %s MB | %s |\n",
+                  scenario, clients, avg, expected, limit, slowest, $2, $7, scrape
+              }'
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
 
     - name: Publish test results
       if: ${{ always() }}

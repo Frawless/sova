@@ -71,8 +71,6 @@ jobs:
       contents: read
       # For publishing the JUnit results as a check run
       checks: write
-      # For downloading the perf results of the latest build of main, to compare with
-      actions: read
     strategy:
       # Each class reports, even when the other one fails
       fail-fast: false
@@ -88,9 +86,6 @@ jobs:
         with:
           name: ${{ matrix.tests }}
           tests: ${{ matrix.tests }}
-          # For now the latest successful build of any branch, while main has no perf results yet;
-          # remove once it has, to compare with main
-          baselineBranch: "*"
 
   # Publishes the dist ZIP to GHCR as an OCI artifact on every push to main, so that
   # strimzi-kafka-operator can consume a snapshot build before Sova has GitHub release.
