@@ -98,6 +98,8 @@ class CollectionPerfIT {
     private static final int GROUP_BATCH = 200;
     /** The broker's limit of open files, well above one per partition of the largest scenario. */
     private static final long BROKER_OPEN_FILES = 1_048_576L;
+    /** Where the test container's broker keeps its logs, its log.dirs. */
+    private static final String BROKER_LOG_DIR = "/tmp/default-log-dir";
     /** How long populating a cluster may take, so a stuck setup fails the scenario rather than the CI job. */
     private static final long POPULATE_TIMEOUT_MS = 15 * 60_000L;
     /** Timeout of the commit that checks whether the group coordinator is ready. */
@@ -167,6 +169,11 @@ class CollectionPerfIT {
                         "log.index.size.max.bytes", "65536"))
                 .withContainerCustomizer(c -> c
                     .withEnv("KAFKA_HEAP_OPTS", "-Xms" + scenario.kafkaHeap() + " -Xmx" + scenario.kafkaHeap())
+                    // The broker creates the log of every partition one after another, before it creates
+                    // __consumer_offsets; on the disk of a CI machine that took over 12 minutes for 168k
+                    // partitions. In memory it is fast everywhere, and the partitions are empty: the
+                    // preallocated index files are sparse.
+                    .withTmpFs(Map.of(BROKER_LOG_DIR, "rw"))
                     // At most 2 CPUs: the same as docker run --cpus=2 (NanoCpus is CPUs x 10^9). The broker
                     // keeps a file open for every partition, and the Docker default of a CI machine, 65536
                     // open files, is fewer than the largest scenarios have partitions: the broker then fails
