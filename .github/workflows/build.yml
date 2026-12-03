@@ -56,6 +56,22 @@ jobs:
           name: codecov-integration
           fail_ci_if_error: false
 
+  # Runs the perf ITs, see .github/actions/perf-tests. A failed check, such as a collection cycle
+  # over its scenario's limit, fails the build; the results are archived either way.
+  perf:
+    name: Perf ITs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      # For publishing the JUnit results as a check run
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run perf tests
+        uses: ./.github/actions/perf-tests
+
   # Publishes the dist ZIP to GHCR as an OCI artifact on every push to main, so that
   # strimzi-kafka-operator can consume a snapshot build before Sova has GitHub release.
   #
@@ -66,7 +82,9 @@ jobs:
   # and one command that works for both a snapshot and a release.
   publish-snapshot:
     name: Publish snapshot to GHCR
-    needs: build-sova
+    needs:
+      - build-sova
+      - perf
     if: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
     runs-on: ubuntu-latest
     permissions:
