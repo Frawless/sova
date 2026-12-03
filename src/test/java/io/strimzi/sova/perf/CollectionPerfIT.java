@@ -31,6 +31,8 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.github.dockerjava.api.model.Ulimit;
+
 import io.strimzi.sova.config.SovaConfig;
 import io.strimzi.sova.metrics.MetricsRegistry;
 import io.strimzi.sova.metrics.TestSnapshots;
@@ -94,6 +96,8 @@ class CollectionPerfIT {
      * broker a large batch runs into the API timeout before its last requests are even sent.
      */
     private static final int GROUP_BATCH = 200;
+    /** The broker's limit of open files, well above one per partition of the largest scenario. */
+    private static final long BROKER_OPEN_FILES = 1_048_576L;
     /** How long populating a cluster may take, so a stuck setup fails the scenario rather than the CI job. */
     private static final long POPULATE_TIMEOUT_MS = 15 * 60_000L;
     /** Timeout of the commit that checks whether the group coordinator is ready. */
@@ -163,8 +167,13 @@ class CollectionPerfIT {
                         "log.index.size.max.bytes", "65536"))
                 .withContainerCustomizer(c -> c
                     .withEnv("KAFKA_HEAP_OPTS", "-Xms" + scenario.kafkaHeap() + " -Xmx" + scenario.kafkaHeap())
-                    // At most 2 CPUs: the same as docker run --cpus=2 (NanoCpus is CPUs x 10^9)
-                    .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withNanoCPUs(2_000_000_000L)))
+                    // At most 2 CPUs: the same as docker run --cpus=2 (NanoCpus is CPUs x 10^9). The broker
+                    // keeps a file open for every partition, and the Docker default of a CI machine, 65536
+                    // open files, is fewer than the largest scenarios have partitions: the broker then fails
+                    // to create the rest, and stops once it cannot write its own metadata log.
+                    .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig()
+                        .withNanoCPUs(2_000_000_000L)
+                        .withUlimits(List.of(new Ulimit("nofile", BROKER_OPEN_FILES, BROKER_OPEN_FILES)))))
                 .build();
         kafka.start();
         LOGGER.info("Kafka started in {} ms at {}", msSince(start), kafka.getBootstrapServers());
