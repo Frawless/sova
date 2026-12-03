@@ -12,14 +12,18 @@ inputs:
     description: "Java version to run the tests on"
     required: false
     default: "21"
+  tests:
+    description: "The perf ITs to run, as failsafe's it.test"
+    required: false
+    default: "RenderPerfIT,CollectionPerfIT"
   scenario:
     description: "Runs only the collection scenarios whose name contains this text; all of them when empty"
     required: false
     default: ""
-  artifactName:
-    description: "Name of the archived results"
+  name:
+    description: "Names this run in the test report, the summary and the archived results, which must be unique per workflow run"
     required: false
-    default: "perf-results"
+    default: "all"
 
 runs:
   using: "composite"
@@ -40,17 +44,21 @@ runs:
     - name: Run perf ITs
       shell: bash
       env:
+        TESTS: ${{ inputs.tests }}
         SCENARIO: ${{ inputs.scenario }}
       run: |
         set -o pipefail
         mvn -B verify -Pfailsafe -Dskip.surefire=true -Djacoco.skip=true -DargLine=-Xmx6g \
-          -Dit.test='RenderPerfIT,CollectionPerfIT' -Dsova.perf=true -Dsova.perf.scenario="$SCENARIO" 2>&1 | tee perf.log
+          -Dit.test="$TESTS" -Dsova.perf=true -Dsova.perf.scenario="$SCENARIO" 2>&1 | tee perf.log
 
     - name: Summarize results
       if: ${{ always() }}
       shell: bash
+      env:
+        NAME: ${{ inputs.name }}
       run: |
         {
+          echo "# Perf: $NAME"
           echo "## Render"
           echo '```'
           cat target/sova-perf/render-*.txt 2>/dev/null || echo "No render results"
@@ -66,7 +74,7 @@ runs:
       if: ${{ always() }}
       uses: dorny/test-reporter@a43b3a5f7366b97d083190328d2c652e1a8b6aa2 # v3.0.0
       with:
-        name: "Perf Tests"
+        name: "Perf Tests (${{ inputs.name }})"
         path: "target/failsafe-reports/TEST-*.xml"
         reporter: java-junit
         fail-on-error: false
@@ -75,7 +83,7 @@ runs:
       if: ${{ always() }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: ${{ inputs.artifactName }}
+        name: perf-results-${{ inputs.name }}
         path: |
           perf.log
           target/sova-perf/

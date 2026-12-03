@@ -4,16 +4,19 @@
  */
 package io.strimzi.sova.perf;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.locks.LockSupport;
 import java.util.stream.Stream;
 
 import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.AlterConsumerGroupOffsetsOptions;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.KafkaFuture;
@@ -86,8 +89,17 @@ class CollectionPerfIT {
      * PolicyViolationException ("Excessively large number of partitions per request").
      */
     private static final int MAX_PARTITIONS_PER_CREATE = 5_000;
-    private static final int GROUP_BATCH = 2000;
-    private static final long POPULATE_TIMEOUT_MS = 60 * 60_000L;
+    /**
+     * Groups committed at once. The Admin client sends the requests one after another, so on a slow
+     * broker a large batch runs into the API timeout before its last requests are even sent.
+     */
+    private static final int GROUP_BATCH = 200;
+    /** How long populating a cluster may take, so a stuck setup fails the scenario rather than the CI job. */
+    private static final long POPULATE_TIMEOUT_MS = 15 * 60_000L;
+    /** Timeout of the commit that checks whether the group coordinator is ready. */
+    private static final int COORDINATOR_PROBE_TIMEOUT_MS = 10_000;
+    /** The end of a broker log kept when a scenario fails; the whole log of a large cluster is huge. */
+    private static final int BROKER_LOG_TAIL_CHARS = 20_000_000;
 
     private static StrimziKafkaCluster kafka;
     private static Admin admin;
@@ -158,12 +170,24 @@ class CollectionPerfIT {
         LOGGER.info("Kafka started in {} ms at {}", msSince(start), kafka.getBootstrapServers());
 
         admin = Admin.create(Map.of("bootstrap.servers", kafka.getBootstrapServers()));
+        try {
+            populate(scenario);
+        } catch (Exception | AssertionError e) {
+            saveBrokerLog(scenario);
+            throw e;
+        }
+    }
 
-        start = System.nanoTime();
+    private static void populate(Scenario scenario) throws ExecutionException, InterruptedException {
+        long start = System.nanoTime();
+        long deadlineNs = start + POPULATE_TIMEOUT_MS * 1_000_000;
         createTopics(scenario.topics(), scenario.partitions());
         LOGGER.info("Created {} topics with {} partitions each in {} ms", scenario.topics(), scenario.partitions(), msSince(start));
         start = System.nanoTime();
-        commitGroupOffsets(scenario.topics(), scenario.partitions(), scenario.groups(), scenario.topicsPerGroup());
+        awaitGroupCoordinator(groupOffsets(0, scenario.topics(), scenario.partitions(), scenario.topicsPerGroup()), deadlineNs);
+        LOGGER.info("Group coordinator ready after {} ms", msSince(start));
+        start = System.nanoTime();
+        commitGroupOffsets(scenario.topics(), scenario.partitions(), scenario.groups(), scenario.topicsPerGroup(), deadlineNs);
         LOGGER.info("Committed offsets for {} groups on {} topics each in {} ms",
                 scenario.groups(), scenario.topicsPerGroup(), msSince(start));
     }
@@ -182,6 +206,15 @@ class CollectionPerfIT {
 
     @Test
     void cycleAndScrapeOnLargeCluster() throws Exception {
+        try {
+            measure();
+        } catch (Exception | AssertionError e) {
+            saveBrokerLog(scenario);
+            throw e;
+        }
+    }
+
+    private void measure() throws Exception {
         // Sova runs in this JVM, not in a container: these are its CPUs and heap
         LOGGER.info("Sova (the test JVM): {} CPUs, max heap {} MB",
                 Runtime.getRuntime().availableProcessors(), Runtime.getRuntime().maxMemory() / 1_000_000);
@@ -287,22 +320,45 @@ class CollectionPerfIT {
     }
 
     /**
+     * Commits the first group's offsets until it succeeds. The broker applies metadata in order, so
+     * {@code __consumer_offsets}, created by the first commit, waits behind every partition log the
+     * topics need; with 100k partitions on a slow disk that takes minutes, and until then every
+     * commit only times out.
+     */
+    private static void awaitGroupCoordinator(Map<TopicPartition, OffsetAndMetadata> offsets, long deadlineNs)
+            throws InterruptedException {
+        AlterConsumerGroupOffsetsOptions options = new AlterConsumerGroupOffsetsOptions().timeoutMs(COORDINATOR_PROBE_TIMEOUT_MS);
+        while (true) {
+            try {
+                admin.alterConsumerGroupOffsets(GROUP_PREFIX + 0, offsets, options).all().get();
+                return;
+            } catch (ExecutionException e) {
+                assertTrue(System.nanoTime() < deadlineNs, "The group coordinator was not ready within "
+                        + POPULATE_TIMEOUT_MS + " ms of the start of the setup, last error: " + e.getCause());
+                LOGGER.info("Waiting for the group coordinator: {}", e.getCause().toString());
+                Thread.sleep(1000);
+            }
+        }
+    }
+
+    /**
      * Commits offset 0 on every partition of {@code topicsPerGroup} topics per group, spread
      * deterministically over all topics.
      *
      * <p>{@code createTopics} returns before the broker has created every partition's log, and
      * until then a commit fails with {@code UnknownTopicOrPartitionException}, so failed groups
-     * are retried until they all succeed.
+     * are retried until they all succeed or the deadline passes.
      */
-    private static void commitGroupOffsets(int topics, int partitions, int groups, int topicsPerGroup) throws InterruptedException {
+    private static void commitGroupOffsets(int topics, int partitions, int groups, int topicsPerGroup, long deadlineNs)
+            throws InterruptedException {
         Map<String, Map<TopicPartition, OffsetAndMetadata>> pending = new HashMap<>();
         for (int g = 0; g < groups; g++) {
             pending.put(GROUP_PREFIX + g, groupOffsets(g, topics, partitions, topicsPerGroup));
         }
 
-        long deadline = System.nanoTime() + POPULATE_TIMEOUT_MS * 1_000_000;
         while (!pending.isEmpty()) {
-            assertTrue(System.nanoTime() < deadline, pending.size() + " groups still failing to commit after " + POPULATE_TIMEOUT_MS + " ms");
+            assertTrue(System.nanoTime() < deadlineNs, pending.size() + " groups still failing to commit "
+                    + POPULATE_TIMEOUT_MS + " ms after the start of the setup");
             Map<String, KafkaFuture<Void>> inFlight = new HashMap<>();
             for (Map.Entry<String, Map<TopicPartition, OffsetAndMetadata>> e : pending.entrySet()) {
                 inFlight.put(e.getKey(), admin.alterConsumerGroupOffsets(e.getKey(), e.getValue()).all());
@@ -329,7 +385,7 @@ class CollectionPerfIT {
                 LOGGER.info("Committed offsets for {}/{} groups, {} failed with {} and are retried",
                         groups - pending.size(), groups, failed, firstFailure);
                 // Give the broker time to finish creating partition logs.
-                LockSupport.parkNanos(1000);
+                Thread.sleep(1000);
             }
         }
     }
@@ -351,6 +407,29 @@ class CollectionPerfIT {
             }
         }
         return offsets;
+    }
+
+    /**
+     * Writes the end of every broker's log next to the other results, so a failure on CI can be
+     * looked into from the archived results. Best effort: a failure to save is only logged.
+     */
+    private static void saveBrokerLog(Scenario scenario) {
+        if (kafka == null) {
+            return;
+        }
+        Path dir = Path.of(System.getProperty("sova.perf.outputDir", "target/sova-perf"));
+        String name = scenario.toString().replaceAll("[^A-Za-z0-9]+", "-");
+        kafka.getNodes().forEach(node -> {
+            try {
+                String log = node.getLogs();
+                Files.createDirectories(dir);
+                Path file = dir.resolve("broker-" + name + "-" + node.getContainerName().replace("/", "") + ".log");
+                Files.writeString(file, log.substring(Math.max(0, log.length() - BROKER_LOG_TAIL_CHARS)), StandardCharsets.UTF_8);
+                LOGGER.info("Saved the end of the broker log to {}", file);
+            } catch (IOException | RuntimeException e) {
+                LOGGER.warn("Saving the broker log failed", e);
+            }
+        });
     }
 
     private static long msSince(long startNs) {
