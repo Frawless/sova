@@ -83,6 +83,21 @@ class SnapshotTextWriterTest {
     }
 
     @Test
+    void writesEachEscapedCharacterAndValuesLongerThanTheBufferAsTheLibraryDoes() throws IOException {
+        // Longer than the writer's 64 KiB buffer, so it is written past the buffer
+        String longTopic = "t".repeat(70_000);
+        MetricSnapshot snapshot = TestSnapshots.builder()
+                .lags(Map.of(
+                        new ConsumerGroupTopicPartitionKey("back\\slash", "plain", "0"), 1L,
+                        new ConsumerGroupTopicPartitionKey("double\"quote", "plain", "0"), 2L,
+                        new ConsumerGroupTopicPartitionKey("line\nfeed", "plain", "0"), 3L,
+                        new ConsumerGroupTopicPartitionKey("group", longTopic, "0"), 4L))
+                .build();
+
+        assertSameFamilies(library(snapshot), direct(snapshot));
+    }
+
+    @Test
     void writesWhatTheLibraryWritesForALargeSnapshot() throws IOException {
         MetricSnapshot snapshot = SyntheticSnapshot.issue38(20);
 

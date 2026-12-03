@@ -8,6 +8,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Random;
 import java.util.zip.CRC32;
@@ -22,10 +23,12 @@ import io.prometheus.metrics.model.registry.PrometheusRegistry;
 import io.prometheus.metrics.model.snapshots.MetricSnapshots;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Tests the response prepared once per cycle and the single gzip member built from it per scrape.
  */
+@SuppressWarnings("checkstyle:ClassDataAbstractionCoupling")
 class RenderedResponseTest {
 
     @Test
@@ -85,6 +88,38 @@ class RenderedResponseTest {
         rendered.writeGzip(body, tail);
 
         assertEquals("", gunzip(body.toByteArray()));
+    }
+
+    @Test
+    void textWrittenOneByteAtATimeIsKeptAsWritten() throws IOException {
+        byte[] text = "kafka_brokers 3.0\n".getBytes(StandardCharsets.UTF_8);
+        RenderedResponse rendered = RenderedResponse.render(out -> {
+            for (byte b : text) {
+                out.write(b);
+            }
+        }, 0L);
+
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        rendered.writeText(body);
+
+        assertEquals("kafka_brokers 3.0\n", body.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void aFailingTextSourceFailsTheRender() {
+        RenderedResponse.TextSource failing = out -> {
+            throw new IOException("cannot write");
+        };
+
+        assertThrows(UncheckedIOException.class, () -> RenderedResponse.render(failing, 0L));
+    }
+
+    @Test
+    void corruptDataFailsToDecompressWithAnIOException() {
+        // A first byte of 0xff declares the reserved deflate block type 3
+        RenderedResponse corrupt = new RenderedResponse(new byte[] {(byte) 0xff, 0, 0}, 0, 10, 0L);
+
+        assertThrows(IOException.class, () -> corrupt.writeText(new ByteArrayOutputStream()));
     }
 
     /** A gauge with many series, so the text spans many compression buffers. */

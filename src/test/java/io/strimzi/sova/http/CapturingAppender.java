@@ -20,7 +20,7 @@ import org.apache.logging.log4j.core.config.Property;
  * fails answers the client with a generic 500 by design, and the log is the only place the cause
  * appears.
  */
-final class CapturingAppender extends AbstractAppender {
+public final class CapturingAppender extends AbstractAppender {
     private final List<String> messages = new CopyOnWriteArrayList<>();
     private final Logger logger;
 
@@ -35,7 +35,7 @@ final class CapturingAppender extends AbstractAppender {
      * @param type the class whose logger to attach to
      * @return the attached appender; call {@link #detach()} when done
      */
-    static CapturingAppender attachedTo(Class<?> type) {
+    public static CapturingAppender attachedTo(Class<?> type) {
         Logger logger = (Logger) LogManager.getLogger(type);
         CapturingAppender appender = new CapturingAppender(logger);
         appender.start();
@@ -51,14 +51,14 @@ final class CapturingAppender extends AbstractAppender {
     /**
      * @return the messages logged since attachment
      */
-    List<String> messages() {
+    public List<String> messages() {
         return List.copyOf(messages);
     }
 
     /**
      * Removes this appender from its logger.
      */
-    void detach() {
+    public void detach() {
         logger.removeAppender(this);
         stop();
     }

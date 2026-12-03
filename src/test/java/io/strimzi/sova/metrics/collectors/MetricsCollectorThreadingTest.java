@@ -6,6 +6,7 @@ package io.strimzi.sova.metrics.collectors;
 
 import java.io.IOException;
 import java.lang.reflect.Proxy;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -20,6 +21,7 @@ import io.strimzi.sova.config.SovaConfig;
 import io.strimzi.sova.metrics.MetricsRegistry;
 
 import static io.strimzi.sova.metrics.TestSnapshots.scrape;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -122,6 +124,14 @@ class MetricsCollectorThreadingTest {
 
         assertTrue(slowBranchFinished.get(),
                 "collect() must wait for its branch threads, not just interrupt them");
+    }
+
+    @Test
+    void anEmptyAdminPoolIsRejected() {
+        MetricsRegistry registry = new MetricsRegistry();
+        List<Admin> noAdmins = List.of();
+
+        assertThrows(IllegalArgumentException.class, () -> new MetricsCollector(noAdmins, registry, CONFIG));
     }
 
     /**

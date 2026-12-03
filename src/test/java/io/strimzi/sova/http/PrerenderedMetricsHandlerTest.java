@@ -28,6 +28,7 @@ import io.strimzi.sova.metrics.TestSnapshots;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -95,6 +96,36 @@ class PrerenderedMetricsHandlerTest {
     }
 
     @Test
+    void gzipIsServedWhenListedAmongOtherCodings() throws Exception {
+        publishAndAwaitRender(snapshotForTopic("livetopic", 1_000L));
+
+        assertEquals("gzip", get("br, GZIP;q=0.5").headers().firstValue("Content-Encoding").orElse(""));
+        assertFalse(get("br, deflate").headers().firstValue("Content-Encoding").isPresent());
+    }
+
+    @Test
+    void headAnswersWithTheHeadersOnly() throws Exception {
+        publishAndAwaitRender(snapshotForTopic("livetopic", 1_000L));
+
+        HttpResponse<byte[]> gzip = head("gzip");
+        HttpResponse<byte[]> plain = head(null);
+
+        assertEquals(200, gzip.statusCode());
+        assertEquals("gzip", gzip.headers().firstValue("Content-Encoding").orElse(""));
+        assertEquals(0, gzip.body().length);
+        assertEquals(200, plain.statusCode());
+        assertFalse(plain.headers().firstValue("Content-Encoding").isPresent());
+        assertEquals(0, plain.body().length);
+    }
+
+    @Test
+    void aRegistryThatDoesNotPreRenderIsRejected() {
+        MetricsRegistry notPrerendering = new MetricsRegistry(BuildInfo.load(), false);
+
+        assertThrows(IllegalArgumentException.class, () -> HttpServers.start(0, 0, notPrerendering));
+    }
+
+    @Test
     void rejectsOtherMethods() throws Exception {
         HttpResponse<Void> response = client.send(
             HttpRequest.newBuilder(metricsUri()).POST(HttpRequest.BodyPublishers.noBody()).build(),
@@ -104,7 +135,15 @@ class PrerenderedMetricsHandlerTest {
     }
 
     private HttpResponse<byte[]> get(String acceptEncoding) throws Exception {
-        HttpRequest.Builder request = HttpRequest.newBuilder(metricsUri()).GET();
+        return send("GET", acceptEncoding);
+    }
+
+    private HttpResponse<byte[]> head(String acceptEncoding) throws Exception {
+        return send("HEAD", acceptEncoding);
+    }
+
+    private HttpResponse<byte[]> send(String method, String acceptEncoding) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(metricsUri()).method(method, HttpRequest.BodyPublishers.noBody());
         if (acceptEncoding != null) {
             request.header("Accept-Encoding", acceptEncoding);
         }
