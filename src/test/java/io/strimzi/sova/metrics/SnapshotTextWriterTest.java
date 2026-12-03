@@ -23,6 +23,7 @@ import io.strimzi.sova.metrics.MetricSnapshot.ConsumerGroupStateKey;
 import io.strimzi.sova.metrics.MetricSnapshot.ConsumerGroupTopicKey;
 import io.strimzi.sova.metrics.MetricSnapshot.ConsumerGroupTopicPartitionKey;
 import io.strimzi.sova.metrics.MetricSnapshot.PartitionMetrics;
+import io.strimzi.sova.perf.utils.SyntheticSnapshot;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -79,6 +80,13 @@ class SnapshotTextWriterTest {
         assertSameFamilies(library(snapshot), direct);
         assertFalse(direct.contains("kafka_consumergroup_state"), direct);
         assertFalse(direct.contains("kafka_consumergroup_lag"), direct);
+    }
+
+    @Test
+    void writesWhatTheLibraryWritesForALargeSnapshot() throws IOException {
+        MetricSnapshot snapshot = SyntheticSnapshot.issue38(20);
+
+        assertSameFamilies(library(snapshot), direct(snapshot));
     }
 
     @Test

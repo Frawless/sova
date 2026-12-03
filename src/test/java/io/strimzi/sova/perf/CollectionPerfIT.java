@@ -2,7 +2,7 @@
  * Copyright Strimzi authors.
  * License: Apache License 2.0 (see the file LICENSE or http://apache.org/licenses/LICENSE-2.0.html).
  */
-package io.strimzi.sova.metrics.collectors;
+package io.strimzi.sova.perf;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -31,7 +31,8 @@ import org.slf4j.LoggerFactory;
 import io.strimzi.sova.config.SovaConfig;
 import io.strimzi.sova.metrics.MetricsRegistry;
 import io.strimzi.sova.metrics.TestSnapshots;
-import io.strimzi.sova.perf.PerfRecorder;
+import io.strimzi.sova.metrics.collectors.MetricsCollector;
+import io.strimzi.sova.perf.utils.PerfRecorder;
 import io.strimzi.test.container.StrimziKafkaCluster;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -208,9 +209,13 @@ class CollectionPerfIT {
             MetricsCollector collector = new MetricsCollector(sovaAdmins, registry, config);
             for (int cycleIndex = 0; cycleIndex < CYCLES; cycleIndex++) {
                 long startEpochMs = System.currentTimeMillis();
+                long previousCollectedAtMs = registry.lastCollectedAtMs();
                 long start = System.nanoTime();
-                collector.collectInternal();
+                // As the scheduler runs it: a failed cycle is logged and leaves the snapshot as it was
+                collector.collect();
                 cycleMs.add(msSince(start));
+                assertTrue(registry.lastCollectedAtMs() != previousCollectedAtMs,
+                        "Cycle " + (cycleIndex + 1) + " published no snapshot, see the log for why");
                 LOGGER.info("Cycle {}/{}: {} ms{}", cycleIndex + 1, CYCLES, cycleMs.get(cycleIndex), cycleIndex == 0 ? " (warm-up, not judged)" : "");
                 if (recorder != null) {
                     recorder.cycle(cycleIndex, startEpochMs, System.currentTimeMillis(), sovaAdmins);
