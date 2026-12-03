@@ -71,6 +71,8 @@ jobs:
       contents: read
       # For publishing the JUnit results as a check run
       checks: write
+      # For downloading the perf results of the latest build of main, to compare with
+      actions: read
     strategy:
       # Each class reports, even when the other one fails
       fail-fast: false

@@ -4,8 +4,9 @@ description: >
   cycles against real clusters of up to 168k partitions and 2.5M lag series. Fails when any check
   fails, such as a cycle over its scenario's limit. Publishes the JUnit results and archives the
   results, with the JFR profiles of Sova and the brokers, whether the run passed or not.
+  The summary compares the results with those of the latest successful build of the default branch.
   The repository must be checked out before, and the calling job needs the checks: write permission
-  for the JUnit results.
+  for the JUnit results and actions: read for the results to compare with.
 
 inputs:
   javaVersion:
@@ -51,24 +52,40 @@ runs:
         mvn -B verify -Pfailsafe -Dskip.surefire=true -Djacoco.skip=true -DargLine=-Xmx6g \
           -Dit.test="$TESTS" -Dsova.perf=true -Dsova.perf.scenario="$SCENARIO" 2>&1 | tee perf.log
 
+    # The same results of the latest successful build of the default branch, to compare with. There
+    # are none when that build has no perf results, such as one older than the artifacts' retention.
+    - name: Download the results to compare with
+      id: baseline
+      if: ${{ always() }}
+      continue-on-error: true
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        WORKFLOW_REF: ${{ github.workflow_ref }}
+        BRANCH: ${{ github.event.repository.default_branch }}
+        NAME: ${{ inputs.name }}
+      run: |
+        # owner/repo/.github/workflows/build.yml@refs/... gives build.yml
+        workflow=${WORKFLOW_REF%%@*}
+        workflow=${workflow##*/}
+        run=$(gh run list --workflow "$workflow" --branch "$BRANCH" --event push --status success \
+          --limit 1 --json databaseId,url --jq '.[] | "\(.databaseId) \(.url)"')
+        if [ -z "$run" ]; then
+          echo "No successful build of $BRANCH to compare with"
+          exit 0
+        fi
+        gh run download "${run%% *}" --name "perf-results-$NAME" --dir perf-baseline
+        echo "run-url=${run#* }" >> "$GITHUB_OUTPUT"
+
     - name: Summarize results
       if: ${{ always() }}
       shell: bash
       env:
         NAME: ${{ inputs.name }}
-      run: |
-        {
-          echo "# Perf: $NAME"
-          echo "## Render"
-          echo '```'
-          cat target/sova-perf/render-*.txt 2>/dev/null || echo "No render results"
-          echo '```'
-          echo "## Collection"
-          echo '```'
-          grep -A5 '=== Result' perf.log 2>/dev/null | sed -E 's/^[0-9-]+ [0-9:]+ +INFO +CollectionPerfIT:[0-9]+ - //' \
-            || echo "No collection results"
-          echo '```'
-        } >> "$GITHUB_STEP_SUMMARY"
+        SUMMARY: ${{ github.action_path }}/summary.sh
+        BASELINE_URL: ${{ steps.baseline.outputs.run-url }}
+      run: bash "$SUMMARY" "$NAME" . perf-baseline "$BASELINE_URL" >> "$GITHUB_STEP_SUMMARY"
 
     - name: Publish test results
       if: ${{ always() }}
