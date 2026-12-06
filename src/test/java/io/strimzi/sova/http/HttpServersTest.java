@@ -17,9 +17,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import io.prometheus.metrics.model.registry.MultiCollector;
-import io.prometheus.metrics.model.registry.PrometheusRegistry;
 import io.prometheus.metrics.model.snapshots.MetricSnapshots;
 
+import io.strimzi.sova.metrics.BuildInfo;
 import io.strimzi.sova.metrics.MetricsRegistry;
 import io.strimzi.sova.metrics.TestSnapshots;
 
@@ -39,11 +39,11 @@ class HttpServersTest {
     private HttpServers servers;
     private HttpClient client;
     /** A registry per test, so one test's gauges can never collide with another's. */
-    private PrometheusRegistry registry;
+    private MetricsRegistry registry;
 
     @BeforeEach
     void startServers() throws Exception {
-        registry = new PrometheusRegistry();
+        registry = new MetricsRegistry(BuildInfo.load(), true);
         client = HttpClient.newHttpClient();
 
         servers = HttpServers.start(0, 0, registry);
@@ -117,9 +117,9 @@ class HttpServersTest {
 
     @Test
     void readinessDoesNotDependOnCollection() throws Exception {
-        MetricsRegistry sova = new MetricsRegistry();
+        MetricsRegistry sova = new MetricsRegistry(BuildInfo.load(), true);
         sova.update(TestSnapshots.builder().collectedAtMs(0).build());
-        try (HttpServers own = HttpServers.start(0, 0, sova.prometheusRegistry())) {
+        try (HttpServers own = HttpServers.start(0, 0, sova)) {
             assertEquals(200, get(own.getManagementPort(), "/ready").statusCode(),
                     "an ancient snapshot must not turn readiness DOWN");
         }
@@ -140,14 +140,13 @@ class HttpServersTest {
 
     /**
      * A scrape that blows up must answer 500 without leaking the stack trace, and say why in
-     * Sova's own log — {@code HttpErrorHandlingPolicy}'s default error reporter is null, so
-     * without the errorReporter wiring in {@link HttpServers} the failure is logged nowhere.
+     * Sova's own log; the JDK server would otherwise only drop the connection and log to JUL.
      */
     @Test
     void answersFiveHundredAndLogsWhenACollectorThrows() throws Exception {
-        CapturingAppender captured = CapturingAppender.attachedTo(HttpServers.class);
+        CapturingAppender captured = CapturingAppender.attachedTo(PrerenderedMetricsHandler.class);
         MultiCollector exploding = explodingCollector();
-        registry.register(exploding);
+        registry.processRegistry().register(exploding);
         try {
             HttpResponse<String> res = get(servers.getMetricsPort(), "/metrics");
 
@@ -157,7 +156,7 @@ class HttpServersTest {
             assertTrue(captured.messages().stream().anyMatch(m -> m.contains("scrape failed")),
                     "scrape failure must be logged by Sova, got: " + captured.messages());
         } finally {
-            registry.unregister(exploding);
+            registry.processRegistry().unregister(exploding);
             captured.detach();
         }
     }

@@ -34,6 +34,8 @@ import com.github.dockerjava.api.model.Statistics;
  */
 final class BrokerProfiler implements Runnable {
     private static final Logger LOGGER = LoggerFactory.getLogger(BrokerProfiler.class);
+    /** Sizes are logged in megabytes, as decimal multiples of a byte. */
+    private static final long BYTES_PER_MB = 1_000_000L;
     private static final String RECORDING = "sova-perf";
     private static final String IN_CONTAINER_FILE = "/tmp/sova-perf-broker.jfr";
     private static final int JCMD_ATTEMPTS = 3;
@@ -79,12 +81,12 @@ final class BrokerProfiler implements Runnable {
             throttledMs = nsToMs(cpu.getThrottlingData().getThrottledTime());
         }
         long memoryMb = s.getMemoryStats() != null && s.getMemoryStats().getUsage() != null
-                ? s.getMemoryStats().getUsage() / 1_000_000 : -1;
+                ? s.getMemoryStats().getUsage() / BYTES_PER_MB : -1;
         return cpuMs + "," + throttledPeriods + "," + throttledMs + "," + memoryMb;
     }
 
     private static long nsToMs(Long ns) {
-        return ns != null ? ns / 1_000_000 : -1;
+        return ns != null ? TimeUnit.NANOSECONDS.toMillis(ns) : -1;
     }
 
     private static long orMinusOne(Long value) {

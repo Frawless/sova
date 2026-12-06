@@ -6,7 +6,9 @@ package io.strimzi.sova.metrics;
 
 import java.time.Duration;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,8 +25,8 @@ import io.prometheus.metrics.model.snapshots.MetricSnapshots;
  * Holds the most recently collected {@link MetricSnapshot} in a {@code volatile} field and
  * registers a single {@link MultiCollector} with the Prometheus registry.
  *
- * <p>{@link #update(MetricSnapshot)} is one reference swap; every scrape reads that reference
- * once and builds all metric families from it via {@link MetricsSnapshotRenderer}. This makes a scrape
+ * <p>{@link #update(MetricSnapshot)} is one reference swap; every render reads that reference
+ * once and writes all Kafka families from it, see {@link #render(MetricSnapshot)}. This makes a scrape
  * atomic — it reflects exactly one collection cycle — and makes series disappear when they
  * leave the cluster, because nothing is carried over from the previous call.
  *
@@ -34,10 +36,12 @@ import io.prometheus.metrics.model.snapshots.MetricSnapshots;
  */
 public final class MetricsRegistry {
     private static final Logger LOGGER = LoggerFactory.getLogger(MetricsRegistry.class);
+    /** Sizes are logged in megabytes, as decimal multiples of a byte. */
+    private static final long BYTES_PER_MB = 1_000_000L;
 
     /**
-     * The Prometheus registry this instance collects into, and the one the {@code /metrics}
-     * handler scrapes.
+     * Every family, rendered by the library on each scrape: the reference the pre-rendered
+     * response is checked and measured against.
      *
      * <p>Deliberately not {@code PrometheusRegistry.defaultRegistry}: a JVM-global registry means
      * construction order decides whether anything else registered there survives, and the only
@@ -105,10 +109,10 @@ public final class MetricsRegistry {
 
     /** The prepared scrape response for {@link #current}, or for an older cycle while a render runs. */
     private volatile RenderedResponse rendered;
-    /** Set by {@link #update(MetricSnapshot)}, cleared by the render loop when it picks up {@link #current}. */
-    private final AtomicBoolean renderPending = new AtomicBoolean();
-    /** Whether a render loop is running; at most one runs at a time. */
-    private final AtomicBoolean rendering = new AtomicBoolean();
+    /** Renders one cycle at a time, off the collection thread; {@code null} without pre-rendering. */
+    private final ExecutorService renderer;
+    /** The cycle {@link #rendered} was last rendered from; touched only by {@link #renderer}. */
+    private MetricSnapshot lastRendered;
 
     /**
      * Constructs the registry with the build metadata of the running application, without
@@ -118,16 +122,6 @@ public final class MetricsRegistry {
      */
     public MetricsRegistry() {
         this(BuildInfo.load(), false);
-    }
-
-    /**
-     * Constructs the registry without pre-rendering.
-     *
-     * @param buildInfo the build metadata to expose in {@code sova_build_info}
-     * @see #MetricsRegistry(BuildInfo, boolean)
-     */
-    public MetricsRegistry(BuildInfo buildInfo) {
-        this(buildInfo, false);
     }
 
     /**
@@ -148,18 +142,22 @@ public final class MetricsRegistry {
         }
         // process_* and jvm_* families
         JvmMetrics.builder().register(processRegistry);
-        // The full registry is the Kafka families followed by the process ones, so the
-        // MetricsHandler path and the tests see every family, and the JVM instrumentation, which
-        // installs GC listeners per registry, is registered only once.
+        // The full registry is the Kafka families followed by the process ones, so the tests and
+        // the render perf IT see every family, and the JVM instrumentation, which installs GC
+        // listeners per registry, is registered only once.
         prometheusRegistry.register(this::collectSnapshots);
         prometheusRegistry.register((MultiCollector) processRegistry::scrape);
         if (prerender) {
             rendered = render(current);
+            lastRendered = current;
+            renderer = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("sova-render").factory());
+        } else {
+            renderer = null;
         }
     }
 
     /**
-     * @return the registry a scrape must read, for the {@code /metrics} handler to bind to
+     * @return every family, rendered by the library on each scrape; for tests and measurements
      */
     public PrometheusRegistry prometheusRegistry() {
         return prometheusRegistry;
@@ -191,44 +189,38 @@ public final class MetricsRegistry {
      *
      * <p>With pre-rendering, the cycle is then rendered on a virtual thread, so the collection
      * thread does not wait for it. Scrapes keep serving the previous prepared response until the
-     * render finishes; a cycle published while a render runs is picked up by the same loop, so
-     * only the newest waiting cycle is rendered.
+     * render finishes; each render takes the newest cycle, so one published while a render runs
+     * replaces any older one still waiting.
      *
      * @param snapshot the freshly collected metric values
      */
     public void update(MetricSnapshot snapshot) {
         current = snapshot;
         if (prerender) {
-            renderPending.set(true);
-            if (rendering.compareAndSet(false, true)) {
-                Thread.ofVirtual().name("sova-render").start(this::renderLoop);
-            }
+            renderer.execute(this::renderLatest);
         }
     }
 
-    /**
-     * Renders {@link #current} until no cycle is pending. Re-checks after releasing
-     * {@link #rendering}, so a cycle published between the last check and the release is not left
-     * unrendered.
-     */
-    private void renderLoop() {
-        do {
-            try {
-                while (renderPending.getAndSet(false)) {
-                    long start = System.nanoTime();
-                    RenderedResponse next = render(current);
-                    rendered = next;
-                    double seconds = (System.nanoTime() - start) / 1e9;
-                    renderDuration.set(seconds);
-                    LOGGER.debug("Rendered the scrape response in {} ms: {} MB of text, {} MB compressed",
-                        (long) (seconds * 1000), next.uncompressedBytes() / 1_000_000, next.deflate().length / 1_000_000);
-                }
-            } catch (RuntimeException e) {
-                LOGGER.warn("Rendering the scrape response failed, the previous one keeps being served", e);
-            } finally {
-                rendering.set(false);
-            }
-        } while (renderPending.get() && rendering.compareAndSet(false, true));
+    /** Renders {@link #current}, unless an earlier task already rendered it. */
+    private void renderLatest() {
+        MetricSnapshot snapshot = current;
+        if (snapshot == lastRendered) {
+            return;
+        }
+        // Set first, so a cycle whose render fails is not retried by the tasks queued after it
+        lastRendered = snapshot;
+        try {
+            long start = System.nanoTime();
+            RenderedResponse next = render(snapshot);
+            rendered = next;
+            long nanos = System.nanoTime() - start;
+            renderDuration.set(nanos / 1e9);
+            LOGGER.debug("Rendered the scrape response in {} ms: {} MB of text, {} MB compressed",
+                TimeUnit.NANOSECONDS.toMillis(nanos), next.uncompressedBytes() / BYTES_PER_MB,
+                next.deflate().length / BYTES_PER_MB);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Rendering the scrape response failed, the previous one keeps being served", e);
+        }
     }
 
     /**

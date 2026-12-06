@@ -8,11 +8,14 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import org.apache.kafka.clients.admin.Admin;
@@ -76,6 +79,8 @@ class CollectionPerfIT {
 
     /** Cycles measured per cluster; the first includes JIT warm-up and is not judged. */
     private static final int CYCLES = 10;
+    /** Sizes are logged in megabytes, as decimal multiples of a byte. */
+    private static final long BYTES_PER_MB = 1_000_000L;
     /**
      * Headroom over a scenario's expected cycle time, for slower machines and noise.
      */
@@ -196,7 +201,7 @@ class CollectionPerfIT {
 
     private static void populate(Scenario scenario) throws ExecutionException, InterruptedException {
         long start = System.nanoTime();
-        long deadlineNs = start + POPULATE_TIMEOUT_MS * 1_000_000;
+        long deadlineNs = start + TimeUnit.MILLISECONDS.toNanos(POPULATE_TIMEOUT_MS);
         createTopics(scenario.topics(), scenario.partitions());
         LOGGER.info("Created {} topics with {} partitions each in {} ms", scenario.topics(), scenario.partitions(), msSince(start));
         start = System.nanoTime();
@@ -233,7 +238,7 @@ class CollectionPerfIT {
     private void measure() throws Exception {
         // Sova runs in this JVM, not in a container: these are its CPUs and heap
         LOGGER.info("Sova (the test JVM): {} CPUs, max heap {} MB",
-                Runtime.getRuntime().availableProcessors(), Runtime.getRuntime().maxMemory() / 1_000_000);
+                Runtime.getRuntime().availableProcessors(), Runtime.getRuntime().maxMemory() / BYTES_PER_MB);
         // -Dsova.perf.adminPoolSize=1 measures a single Admin client, as before the pool
         int adminPoolSize = Integer.getInteger("sova.perf.adminPoolSize", 4);
         LOGGER.info("Sova Admin client pool: {} client(s)", adminPoolSize);
@@ -305,8 +310,12 @@ class CollectionPerfIT {
                   scrape:  {} ms, {} MB, {} kafka series, {} of them lag (rendered per scrape, uncompressed)
                   pre-rendered: {} ms once per cycle, {} MB compressed""",
                 scenario, adminPoolSize, profile, cycleMs, averageMs, scenario.expectedCycleMs(), limitMs, CYCLE_BUFFER,
-                slowestMs, MAX_CYCLE_MS, scrapeMs, scraped.length() / 1_000_000, kafkaSeries, lagSeries,
-                renderMs, renderedBytes / 1_000_000);
+                slowestMs, MAX_CYCLE_MS, scrapeMs, scraped.length() / BYTES_PER_MB, kafkaSeries, lagSeries,
+                renderMs, renderedBytes / BYTES_PER_MB);
+        // Before the assertions, so that a scenario over its limit is in the job summary too
+        appendSummaryRow(String.format(Locale.ROOT, "| %s | %d | %,d ms | %,d ms | %,d ms | %,d ms | %,d ms | %,d MB | %,d ms, %,d MB |",
+                scenario, adminPoolSize, averageMs, scenario.expectedCycleMs(), limitMs, slowestMs, renderMs,
+                renderedBytes / BYTES_PER_MB, scrapeMs, scraped.length() / BYTES_PER_MB));
 
         // Every partition and every group made it into the snapshot, so the timing covers all of them.
         assertEquals((long) scenario.topics() * scenario.partitions(), scraped.lines()
@@ -448,7 +457,19 @@ class CollectionPerfIT {
         });
     }
 
+    /** Appends a row to the Markdown table of the CI job summary, writing its header first. */
+    private static void appendSummaryRow(String row) throws IOException {
+        Path dir = Files.createDirectories(Path.of(System.getProperty("sova.perf.outputDir", "target/sova-perf")));
+        Path file = dir.resolve("summary-collection.md");
+        if (Files.notExists(file)) {
+            Files.write(file, List.of("## Collection", "",
+                    "| Scenario | Admin clients | Avg cycle | Expected | Limit | Slowest | Pre-render | Compressed | Scrape uncompressed |",
+                    "|---|--:|--:|--:|--:|--:|--:|--:|--:|"), StandardCharsets.UTF_8);
+        }
+        Files.write(file, List.of(row), StandardCharsets.UTF_8, StandardOpenOption.APPEND);
+    }
+
     private static long msSince(long startNs) {
-        return (System.nanoTime() - startNs) / 1_000_000;
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
     }
 }

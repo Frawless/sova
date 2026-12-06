@@ -52,7 +52,15 @@ final class PrerenderedMetricsHandler implements HttpHandler {
             }
             exchange.getResponseHeaders().set("Content-Type", PrometheusTextFormatWriter.CONTENT_TYPE);
             RenderedResponse rendered = registry.rendered();
-            byte[] process = processText();
+            byte[] process;
+            try {
+                process = processText();
+            } catch (RuntimeException e) {
+                // A collector of the per-scrape families threw: a bare 500, never the stack trace, which goes to the log
+                LOGGER.warn("Prometheus scrape failed", e);
+                exchange.sendResponseHeaders(500, -1);
+                return;
+            }
             if (acceptsGzip(exchange)) {
                 RenderedResponse.Tail tail = RenderedResponse.Tail.of(process);
                 exchange.getResponseHeaders().set("Content-Encoding", "gzip");

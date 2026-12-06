@@ -100,13 +100,6 @@ class KafkaAdminClientTest {
     }
 
     @Test
-    void poolSizeBelowOneIsRejected() {
-        SovaConfig config = new SovaConfig(env::get);
-
-        assertThrows(IllegalArgumentException.class, () -> KafkaAdminClient.createPool(config, 0));
-    }
-
-    @Test
     void everyClientOfAPoolGetsTheClientIdWithItsIndex() {
         env.put(CLIENT_CONFIG_ENV, """
                 bootstrap.servers=localhost:9092

@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import io.prometheus.metrics.config.EscapingScheme;
@@ -50,41 +51,57 @@ import io.strimzi.sova.perf.utils.SyntheticSnapshot;
  */
 @EnabledIfSystemProperty(named = "sova.perf", matches = "true")
 class RenderPerfIT {
+    /** Sizes are logged in megabytes, as decimal multiples of a byte. */
+    private static final long BYTES_PER_MB = 1_000_000L;
     private static final int WARMUPS = 2;
     private static final int GROUPS = Integer.getInteger("sova.perf.render.groups", 1800);
     private static final int ITERATIONS = Integer.getInteger("sova.perf.render.iterations", 5);
 
     private final List<String> report = new ArrayList<>();
+    /** The Markdown summary rows, one per phase, for the CI job summary. */
+    private final List<String> rows = new ArrayList<>();
+    private final List<String> outputs = new ArrayList<>();
+    private String path;
 
     @Test
     void renderPhases() throws IOException {
         MetricSnapshot snapshot = SyntheticSnapshot.issue38(GROUPS);
         line("Snapshot: %,d topics, %,d partitions, %,d groups, %,d lag series; heap max %,d MB; %d iterations",
                 snapshot.topicPartitionCounts().size(), snapshot.partitions().size(), snapshot.consumerGroupMembers().size(),
-                snapshot.consumerGroupLags().size(), Runtime.getRuntime().maxMemory() / 1_000_000, ITERATIONS);
+                snapshot.consumerGroupLags().size(), Runtime.getRuntime().maxMemory() / BYTES_PER_MB, ITERATIONS);
 
-        MetricsRegistry registry = new MetricsRegistry(new BuildInfo("perf", "perf", "perf", "25"));
+        MetricsRegistry registry = new MetricsRegistry(new BuildInfo("perf", "perf", "perf", "25"), false);
         registry.update(snapshot);
         long collectedAtMs = snapshot.collectedAtMs();
 
         // A scrape without pre-rendering: the library's object model of every series, then its text
         // writer. The model also holds the few process and JVM families, a scrape renders anyway.
         PrometheusRegistry scrape = registry.prometheusRegistry();
+        path = "Library";
         line("Library path, scrape without pre-rendering:");
-        line("Model retained: %,d MB", retainedMb(scrape::scrape));
+        long retainedMb = retainedMb(scrape::scrape);
+        line("Model retained: %,d MB", retainedMb);
         MetricSnapshots model = scrape.scrape();
         measure("1. build model", scrape::scrape);
         measure("2. write text, uncompressed", () -> countText(model));
-        measure("3. write text + deflate", () -> RenderedResponse.render(model, collectedAtMs));
-        output(measure("4. whole render (model + text + deflate)", () -> RenderedResponse.render(scrape.scrape(), collectedAtMs)));
+        measure("3. write text + deflate", () -> render(model, collectedAtMs));
+        output(measure("4. whole render (model + text + deflate)", () -> render(scrape.scrape(), collectedAtMs)));
 
         // What pre-rendering runs once per cycle: the text written straight from the snapshot
+        path = "Direct";
         line("Direct path, pre-rendering (MetricsRegistry.render):");
         output(measure("5. whole render (text + deflate)", () -> registry.render(snapshot)));
 
         Path dir = Files.createDirectories(Path.of("target", "sova-perf"));
         String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
         Files.write(dir.resolve("render-" + time + "-" + GROUPS + "-groups.txt"), report, StandardCharsets.UTF_8);
+
+        List<String> summary = new ArrayList<>(List.of("## Render", "", report.get(0), "",
+                "| Path | Phase | Median | Min | Max | Allocated |", "|---|---|--:|--:|--:|--:|"));
+        summary.addAll(rows);
+        summary.add("");
+        summary.add(String.join(" ", outputs) + " Library model retained: " + String.format(Locale.ROOT, "%,d MB.", retainedMb));
+        Files.write(dir.resolve("summary-render.md"), summary, StandardCharsets.UTF_8);
     }
 
     /**
@@ -102,19 +119,23 @@ class RenderPerfIT {
             long allocatedBefore = allocatedBytes();
             long start = System.nanoTime();
             result = task.get();
-            ms[i] = (System.nanoTime() - start) / 1_000_000;
-            allocatedMb[i] = (allocatedBytes() - allocatedBefore) / 1_000_000;
+            ms[i] = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            allocatedMb[i] = (allocatedBytes() - allocatedBefore) / BYTES_PER_MB;
         }
         Arrays.sort(ms);
         Arrays.sort(allocatedMb);
         line("%-45s median %,7d ms (min %,d, max %,d), allocated %,6d MB", phase, ms[ITERATIONS / 2], ms[0],
                 ms[ITERATIONS - 1], allocatedMb[ITERATIONS / 2]);
+        rows.add(String.format(Locale.ROOT, "| %s | %s | %,d ms | %,d ms | %,d ms | %,d MB |", path, phase,
+                ms[ITERATIONS / 2], ms[0], ms[ITERATIONS - 1], allocatedMb[ITERATIONS / 2]));
         return result;
     }
 
     private void output(RenderedResponse response) {
-        line("Output: %,d MB of text, %,d MB compressed", response.uncompressedBytes() / 1_000_000,
-                response.deflate().length / 1_000_000);
+        line("Output: %,d MB of text, %,d MB compressed", response.uncompressedBytes() / BYTES_PER_MB,
+                response.deflate().length / BYTES_PER_MB);
+        outputs.add(String.format(Locale.ROOT, "%s path: %,d MB of text, %,d MB compressed.", path,
+                response.uncompressedBytes() / BYTES_PER_MB, response.deflate().length / BYTES_PER_MB));
     }
 
     private void line(String format, Object... args) {
@@ -135,7 +156,7 @@ class RenderPerfIT {
         long retained = usedAfterGc() - before;
         // Keeps the object reachable until after the second measurement
         Reference.reachabilityFence(kept);
-        return retained / 1_000_000;
+        return retained / BYTES_PER_MB;
     }
 
     @SuppressWarnings("java:S1215") // An explicit GC is the point of the measurement
@@ -145,6 +166,11 @@ class RenderPerfIT {
         }
         Runtime runtime = Runtime.getRuntime();
         return runtime.totalMemory() - runtime.freeMemory();
+    }
+
+    private static RenderedResponse render(MetricSnapshots model, long collectedAtMs) {
+        return RenderedResponse.render(out -> PrometheusTextFormatWriter.create().write(out, model, EscapingScheme.DEFAULT),
+                collectedAtMs);
     }
 
     /** Writes the text of the model into a stream that only counts it. */

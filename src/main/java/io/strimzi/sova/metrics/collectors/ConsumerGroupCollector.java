@@ -137,24 +137,6 @@ final class ConsumerGroupCollector {
     }
 
     /**
-     * Lists, describes, and fetches committed offsets for the filtered consumer groups, with one
-     * Admin client.
-     *
-     * @param admin  Kafka AdminClient
-     * @param config application configuration
-     * @return group membership, state, and committed offsets
-     * @throws ExecutionException   on AdminClient error
-     * @throws InterruptedException on thread interrupt
-     * @throws CollectionFailedException if listing groups failed on every broker, or if no group
-     *                                   description or offset lookup succeeded
-     */
-    static ConsumerGroupData collect(Admin admin, SovaConfig config)
-            throws ExecutionException, InterruptedException,
-            CollectionFailedException {
-        return collect(List.of(admin), config);
-    }
-
-    /**
      * Lists, describes, and fetches committed offsets for the filtered consumer groups, splitting
      * the describe and offset calls over the given Admin clients.
      *
@@ -176,7 +158,7 @@ final class ConsumerGroupCollector {
             CollectionFailedException {
         long startNs = System.nanoTime();
         List<String> groupIds = listGroupIds(admins.get(0), config);
-        LOGGER.debug("Listed consumer groups in {} ms", msSince(startNs));
+        LOGGER.debug("Listed consumer groups in {} ms", CollectorUtils.msSince(startNs));
         Map<String, Integer> members = new HashMap<>();
         Map<ConsumerGroupStateKey, Boolean> states = new HashMap<>();
 
@@ -220,12 +202,8 @@ final class ConsumerGroupCollector {
         ConsumerGroupData data = withCommitted(members, states,
                 CollectorUtils.resolveAll(offsetFutures, "committed offsets for group"));
         LOGGER.debug("Described and fetched the offsets of {} groups in {} chunk(s) in {} ms", groupIds.size(),
-                chunks.size(), msSince(fetchStartNs));
+                chunks.size(), CollectorUtils.msSince(fetchStartNs));
         return data;
-    }
-
-    private static long msSince(long startNs) {
-        return (System.nanoTime() - startNs) / 1_000_000;
     }
 
     private static ConsumerGroupData withCommitted(Map<String, Integer> members,

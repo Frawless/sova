@@ -53,7 +53,7 @@ class RenderedResponseTest {
     @Test
     void gzipBodyIsTheRenderedTextFollowedByTheTail() throws IOException {
         MetricSnapshots families = families(20_000);
-        RenderedResponse rendered = RenderedResponse.render(families, 123L);
+        RenderedResponse rendered = render(families, 123L);
         byte[] tailText = "sova_tail 1\n".getBytes(StandardCharsets.UTF_8);
         RenderedResponse.Tail tail = RenderedResponse.Tail.of(tailText);
 
@@ -69,7 +69,7 @@ class RenderedResponseTest {
     @Test
     void plainTextIsTheRenderedText() throws IOException {
         MetricSnapshots families = families(20_000);
-        RenderedResponse rendered = RenderedResponse.render(families, 0L);
+        RenderedResponse rendered = render(families, 0L);
 
         ByteArrayOutputStream body = new ByteArrayOutputStream();
         rendered.writeText(body);
@@ -81,7 +81,7 @@ class RenderedResponseTest {
 
     @Test
     void emptyFamiliesStillMakeAValidResponse() throws IOException {
-        RenderedResponse rendered = RenderedResponse.render(MetricSnapshots.of(), 0L);
+        RenderedResponse rendered = render(MetricSnapshots.of(), 0L);
         RenderedResponse.Tail tail = RenderedResponse.Tail.of(new byte[0]);
 
         ByteArrayOutputStream body = new ByteArrayOutputStream();
@@ -148,5 +148,10 @@ class RenderedResponseTest {
         try (InputStream in = new GZIPInputStream(new ByteArrayInputStream(gzip))) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
+    }
+
+    private static RenderedResponse render(MetricSnapshots families, long collectedAtMs) {
+        return RenderedResponse.render(out -> PrometheusTextFormatWriter.create().write(out, families, EscapingScheme.DEFAULT),
+                collectedAtMs);
     }
 }

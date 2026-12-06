@@ -12,6 +12,7 @@ import java.lang.management.MemoryUsage;
 import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
 import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,6 +32,8 @@ import org.slf4j.LoggerFactory;
  */
 final class JvmSampler implements Runnable {
     private static final Logger LOGGER = LoggerFactory.getLogger(JvmSampler.class);
+    /** Sizes are logged in megabytes, as decimal multiples of a byte. */
+    private static final long BYTES_PER_MB = 1_000_000L;
 
     private final PrintWriter jvm;
     private final PrintWriter threads;
@@ -56,8 +59,8 @@ final class JvmSampler implements Runnable {
                 gcCount += Math.max(0, gc.getCollectionCount());
                 gcTimeMs += Math.max(0, gc.getCollectionTime());
             }
-            jvm.println(now + "," + os.getProcessCpuTime() / 1_000_000 + "," + heap.getUsed() / 1_000_000 + ","
-                    + heap.getCommitted() / 1_000_000 + "," + gcCount + "," + gcTimeMs);
+            jvm.println(now + "," + TimeUnit.NANOSECONDS.toMillis(os.getProcessCpuTime()) + "," + heap.getUsed() / BYTES_PER_MB + ","
+                    + heap.getCommitted() / BYTES_PER_MB + "," + gcCount + "," + gcTimeMs);
             jvm.flush();
 
             long[] ids = threadBean.getAllThreadIds();
@@ -65,7 +68,7 @@ final class JvmSampler implements Runnable {
             for (int i = 0; i < ids.length; i++) {
                 long cpuNs = threadBean.getThreadCpuTime(ids[i]);
                 if (infos[i] != null && cpuNs > 0) {
-                    threads.println(now + "," + Csv.quote(infos[i].getThreadName()) + "," + cpuNs / 1_000_000);
+                    threads.println(now + "," + Csv.quote(infos[i].getThreadName()) + "," + TimeUnit.NANOSECONDS.toMillis(cpuNs));
                 }
             }
             threads.flush();

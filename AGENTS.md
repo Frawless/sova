@@ -75,7 +75,7 @@ Returns a `ConsumerGroupData` record.
 If every element of a non-empty batch fails, `resolveAll` throws `CollectionFailedException` instead, so a total failure (for example a revoked ACL) is not published as an empty successful cycle.
 
 **`http/HttpServers`** — Owns both JDK `HttpServer` listeners: applies the JDK resource limits the platform leaves unset, registers the contexts, starts them on virtual-thread executors, and stops them on close.
-`/metrics` is served by Prometheus' own `MetricsHandler`; `/healthy` and `/ready` by Sova's handlers.
+`/metrics` is served by `PrerenderedMetricsHandler` from the response `MetricsRegistry` renders once per cycle; `/healthy` and `/ready` by Sova's handlers.
 
 **`http/LivenessCheck`** — JDK `HttpHandler` that exposes `GET /healthy`.
 Always 200 — a failed collection must not restart the pod, since stale metrics keep being served.
@@ -136,7 +136,7 @@ mvn test -Dtest=MetricsRegistryTest
    Never go back to mutating per-metric `Gauge` objects: `Gauge.labelValues(...)` caches a data point per label combination and never removes it, so deleted topics and dead consumer groups would be exported for the lifetime of the pod.
    Note that `PrometheusRegistry.scrape()` takes no lock on `MetricsRegistry` — atomicity comes from the reference swap, not from a lock, so do not add one back expecting it to protect readers.
 7. **No separate HTTP server daemon.**
-   `prometheus-metrics-exporter-httpserver` is on the classpath so we can mount its `MetricsHandler` — a plain `com.sun.net.httpserver.HttpHandler` — on our own JDK listener.
+   `/metrics` is Sova's own `PrerenderedMetricsHandler`, a plain `com.sun.net.httpserver.HttpHandler` on our own JDK listener.
    Never call `HTTPServer.builder()` or `new HTTPServer(...)`: that class force-registers `/` and `/metrics` on every listener it creates, cannot be extended (its only constructor is private), and would put an unprotected `/metrics` on the management port.
 8. **The scrape registry is owned, not global.**
    `MetricsRegistry` constructs its own `PrometheusRegistry` and `HttpServers.start` is handed that instance.
@@ -154,7 +154,7 @@ mvn test -Dtest=MetricsRegistryTest
 ## What to never do
 
 - **Never rename a metric** — breaking change.
-- **Never start a separate Prometheus HTTP server daemon (`HTTPServer`)** — mount `MetricsHandler` on our own JDK `HttpServer` instead.
+- **Never start a separate Prometheus HTTP server daemon (`HTTPServer`)** — mount Sova's handlers on our own JDK `HttpServer` instead.
 - **Never name every partition explicitly in a `ListConsumerGroupOffsetsSpec`** — use the default (no partition list) and synthesise -1 locally from the partition count.
 
 ---

@@ -97,7 +97,7 @@ class TopicCollectorTest {
                 });
 
         assertThrows(IllegalStateException.class,
-                () -> TopicCollector.collect(admin, SovaConfig.forTesting("localhost:9092")));
+                () -> TopicCollector.collect(List.of(admin), SovaConfig.forTesting("localhost:9092")));
 
         assertNotNull(captured.get(), "listTopics must be called with options");
         assertTrue(captured.get().shouldListInternal(), "internal topics must be listed");

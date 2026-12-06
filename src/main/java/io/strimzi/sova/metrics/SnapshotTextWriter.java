@@ -52,8 +52,7 @@ final class SnapshotTextWriter {
     private static final long EXACT_LIMIT = 1L << 53;
 
     private static final byte[] CONSUMERGROUP_PARTITION = ascii("\",partition=\"");
-    private static final byte[] PARTITION_TOPIC = ascii("\",topic=\"");
-    private static final byte[] CONSUMERGROUP_TOPIC = ascii("\",topic=\"");
+    private static final byte[] TOPIC = ascii("\",topic=\"");
     private static final byte[] CONSUMERGROUP_STATE = ascii("\",state=\"");
     private static final byte[] ADDRESS_ID = ascii("\",id=\"");
     private static final byte[] LABELS_END = ascii("\"} ");
@@ -200,20 +199,20 @@ final class SnapshotTextWriter {
         labelValue(key.group());
         write(CONSUMERGROUP_PARTITION);
         labelValue(key.partition());
-        write(PARTITION_TOPIC);
+        write(TOPIC);
         labelValue(key.topic());
     }
 
     private void groupTopic(ConsumerGroupTopicKey key, Long value) throws IOException {
         labelValue(key.group());
-        write(CONSUMERGROUP_TOPIC);
+        write(TOPIC);
         labelValue(key.topic());
     }
 
     private <V> void topicPartition(TopicPartition tp, V value) throws IOException {
         ensure(20);
         position = digits(tp.partition(), buffer, position);
-        write(PARTITION_TOPIC);
+        write(TOPIC);
         labelValue(tp.topic());
     }
 

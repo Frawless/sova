@@ -36,7 +36,6 @@ public final class SovaConfig {
     private static final String ENV_MANAGEMENT_PORT = "STRIMZI_MANAGEMENT_PORT";
     private static final String ENV_COLLECT_INTERVAL_MS = "STRIMZI_COLLECT_INTERVAL_MS";
     private static final String ENV_ADMIN_CLIENT_POOL_SIZE = "STRIMZI_ADMIN_CLIENT_POOL_SIZE";
-    private static final String ENV_PRERENDER_METRICS = "STRIMZI_PRERENDER_METRICS";
 
     // Defaults, shared by the environment constructor and the test constructor.
     private static final String DEFAULT_REGEX = ".*";
@@ -46,7 +45,6 @@ public final class SovaConfig {
     private static final int DEFAULT_ADMIN_CLIENT_POOL_SIZE = 4;
     /** Each client is a network thread and a connection to every broker it talks to. */
     private static final int MAX_ADMIN_CLIENT_POOL_SIZE = 32;
-    private static final boolean DEFAULT_PRERENDER_METRICS = true;
 
     /**
      * Number of {@code default.api.timeout.ms} periods one collection cycle may take.
@@ -141,13 +139,6 @@ public final class SovaConfig {
     private final int adminClientPoolSize;
 
     /**
-     * Whether every collected cycle is rendered once into a prepared, compressed scrape response,
-     * instead of being rendered on every scrape.
-     * Env var: {@code STRIMZI_PRERENDER_METRICS}. Default: {@code true}.
-     */
-    private final boolean prerenderMetrics;
-
-    /**
      * Package-private constructor for tests — allows direct field injection without reading
      * environment variables.
      */
@@ -163,7 +154,6 @@ public final class SovaConfig {
         this.collectIntervalMs = DEFAULT_COLLECT_INTERVAL_MS;
         this.adminApiTimeoutMs = effectiveAdminApiTimeoutMs(kafkaAdminClientConfiguration);
         this.adminClientPoolSize = DEFAULT_ADMIN_CLIENT_POOL_SIZE;
-        this.prerenderMetrics = DEFAULT_PRERENDER_METRICS;
     }
 
     /**
@@ -220,8 +210,6 @@ public final class SovaConfig {
         adminClientPoolSize = parseIntInRangeOrThrow(ENV_ADMIN_CLIENT_POOL_SIZE,
                 getEnv(env, ENV_ADMIN_CLIENT_POOL_SIZE, String.valueOf(DEFAULT_ADMIN_CLIENT_POOL_SIZE)),
                 1, MAX_ADMIN_CLIENT_POOL_SIZE);
-        prerenderMetrics = parseBooleanOrThrow(ENV_PRERENDER_METRICS,
-                getEnv(env, ENV_PRERENDER_METRICS, String.valueOf(DEFAULT_PRERENDER_METRICS)));
     }
 
     private static void requireBootstrapServers(Properties adminClientConfig) {
@@ -381,27 +369,6 @@ public final class SovaConfig {
         return (int) parsed;
     }
 
-    /**
-     * Parses {@code true} or {@code false}, ignoring case, reporting the environment variable that
-     * carried it. Stricter than {@link Boolean#parseBoolean(String)}, which reads any typo as
-     * {@code false}.
-     *
-     * @param envVarName the variable the value came from, used in the failure message
-     * @param value      the raw value
-     * @return the parsed boolean
-     * @throws IllegalStateException if the value is neither {@code true} nor {@code false}
-     */
-    static boolean parseBooleanOrThrow(String envVarName, String value) {
-        if ("true".equalsIgnoreCase(value.trim())) {
-            return true;
-        }
-        if ("false".equalsIgnoreCase(value.trim())) {
-            return false;
-        }
-        throw new IllegalStateException(
-                "Invalid value in " + envVarName + ": " + value + " (must be true or false)");
-    }
-
     /** @return compiled consumer-group include pattern */
     public Pattern getGroupPattern() {
         return groupRegex;
@@ -466,11 +433,6 @@ public final class SovaConfig {
         return adminClientPoolSize;
     }
 
-    /** @return whether every collected cycle is rendered once into a prepared scrape response */
-    public boolean isPrerenderMetrics() {
-        return prerenderMetrics;
-    }
-
     @Override
     public String toString() {
         return "SovaConfig{" +
@@ -485,7 +447,6 @@ public final class SovaConfig {
             "\n\tadminApiTimeoutMs=" + getAdminApiTimeoutMs() +
             "\n\tcollectTimeoutMs=" + getCollectTimeoutMs() +
             "\n\tadminClientPoolSize=" + adminClientPoolSize +
-            "\n\tprerenderMetrics=" + prerenderMetrics +
             '}';
     }
 }

@@ -53,6 +53,8 @@ import jdk.jfr.Recording;
  */
 public final class PerfRecorder implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(PerfRecorder.class);
+    /** Sizes are logged in megabytes, as decimal multiples of a byte. */
+    private static final long BYTES_PER_MB = 1_000_000L;
     private static final List<String> VIEWS = List.of("hot-methods", "allocation-by-class", "thread-cpu-load",
             "gc", "gc-pauses", "cpu-load", "container-cpu-throttling");
 
@@ -72,7 +74,7 @@ public final class PerfRecorder implements AutoCloseable {
         StringBuilder info = new StringBuilder();
         runInfo.forEach((k, v) -> info.append(k).append('=').append(v).append('\n'));
         info.append("cpus=").append(Runtime.getRuntime().availableProcessors()).append('\n')
-            .append("maxHeapMb=").append(Runtime.getRuntime().maxMemory() / 1_000_000).append('\n')
+            .append("maxHeapMb=").append(Runtime.getRuntime().maxMemory() / BYTES_PER_MB).append('\n')
             .append("java=").append(System.getProperty("java.version")).append('\n')
             .append("jvmArgs=").append(ManagementFactory.getRuntimeMXBean().getInputArguments())
             .append('\n');

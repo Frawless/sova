@@ -5,7 +5,6 @@
 package io.strimzi.sova.metrics.collectors;
 
 import java.time.Duration;
-import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -49,18 +48,6 @@ public class MetricsCollector {
     private final List<Admin> admins;
     private final MetricsRegistry registry;
     private final SovaConfig config;
-
-    /**
-     * Constructs a collector with one Admin client.
-     *
-     * @param admin    Kafka AdminClient
-     * @param registry Prometheus metrics registry
-     * @param config   application configuration
-     */
-    public MetricsCollector(Admin admin, MetricsRegistry registry, SovaConfig config) {
-        // singletonList rather than List.of: tests that never reach the Admin pass null
-        this(Collections.singletonList(admin), registry, config);
-    }
 
     /**
      * Constructs a collector with a pool of Admin clients. The topic and group branches split
@@ -195,7 +182,7 @@ public class MetricsCollector {
                 System.currentTimeMillis())
         );
 
-        long durationMs = (System.nanoTime() - startNs) / 1_000_000;
+        long durationMs = CollectorUtils.msSince(startNs);
         LOGGER.debug("Collection cycle complete in {} ms: {} brokers, {} topics, {} partitions, {} groups",
             durationMs, brokerData.brokerCount(), topicData.topicPartitionCounts()
                 .size(),

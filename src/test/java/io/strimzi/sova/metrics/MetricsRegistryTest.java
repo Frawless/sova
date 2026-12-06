@@ -156,7 +156,7 @@ class MetricsRegistryTest {
      */
     @Test
     void buildInfoLabelsAreExposed() throws IOException {
-        MetricsRegistry custom = new MetricsRegistry(new BuildInfo("1.2.3", "abc1234", "release", "21.0.3"));
+        MetricsRegistry custom = new MetricsRegistry(new BuildInfo("1.2.3", "abc1234", "release", "21.0.3"), false);
 
         String scraped = scrape(custom);
 

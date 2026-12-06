@@ -56,21 +56,6 @@ final class TopicCollector {
     }
 
     /**
-     * Lists, describes, and collects offset data for filtered topics, with one Admin client.
-     *
-     * @param admin  Kafka AdminClient
-     * @param config application configuration, carrying the compiled topic filters
-     * @return topic partition topology and offset data
-     * @throws ExecutionException        on AdminClient error
-     * @throws InterruptedException      on thread interrupt
-     * @throws CollectionFailedException if no topic or offset lookup in the cycle succeeded
-     */
-    static TopicData collect(Admin admin, SovaConfig config)
-        throws ExecutionException, InterruptedException, CollectionFailedException {
-        return collect(List.of(admin), config);
-    }
-
-    /**
      * Lists, describes, and collects offset data for filtered topics, splitting the describe and
      * offset calls over the given Admin clients.
      *
@@ -101,7 +86,7 @@ final class TopicCollector {
             }
         }
         LOGGER.debug("Topics: {} total, {} after filtering, listed in {} ms", allTopics.size(), filtered.size(),
-            msSince(startNs));
+            CollectorUtils.msSince(startNs));
 
         // Every chunk is dispatched before any is resolved, so the chunks run concurrently, each
         // on its own client. Per-topic futures rather than allTopicNames(): a topic deleted between
@@ -115,7 +100,7 @@ final class TopicCollector {
         }
         Map<String, TopicDescription> descriptions = CollectorUtils.resolveAll(futures, "topic");
         LOGGER.debug("Described {} topics in {} chunk(s) in {} ms", descriptions.size(), chunks.size(),
-            msSince(describeStartNs));
+            CollectorUtils.msSince(describeStartNs));
         return buildTopicData(admins, descriptions);
     }
 
@@ -196,7 +181,7 @@ final class TopicCollector {
         OffsetData offsets = new OffsetData(resolveOffsets(latest, "latest offset for partition"),
             resolveOffsets(earliest, "earliest offset for partition"));
         LOGGER.debug("Listed the offsets of {} partitions in {} chunk(s) in {} ms", partitionCount, chunks.size(),
-            msSince(startNs));
+            CollectorUtils.msSince(startNs));
         return offsets;
     }
 
@@ -225,9 +210,5 @@ final class TopicCollector {
         CollectorUtils.resolveAll(futures, kind)
             .forEach((tp, info) -> offsets.put(tp, info.offset()));
         return offsets;
-    }
-
-    private static long msSince(long startNs) {
-        return (System.nanoTime() - startNs) / 1_000_000;
     }
 }

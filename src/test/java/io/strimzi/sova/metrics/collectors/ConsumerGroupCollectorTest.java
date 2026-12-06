@@ -101,7 +101,7 @@ class ConsumerGroupCollectorTest {
         RuntimeException cause = new RuntimeException("b1");
         Admin admin = stubAdmin(List.of(cause, new RuntimeException("b2")), 2);
         CollectionFailedException e = assertThrows(CollectionFailedException.class,
-                () -> ConsumerGroupCollector.collect(admin, SovaConfig.forTesting("localhost:9092")));
+                () -> ConsumerGroupCollector.collect(List.of(admin), SovaConfig.forTesting("localhost:9092")));
         assertSame(cause, e.getCause());
     }
 
@@ -112,7 +112,7 @@ class ConsumerGroupCollectorTest {
     @Test
     void collectKeepsEmptyListingWhenSomeBrokersAnswered() throws Exception {
         Admin admin = stubAdmin(List.of(new RuntimeException("one broker down")), 3);
-        ConsumerGroupData data = ConsumerGroupCollector.collect(admin, SovaConfig.forTesting("localhost:9092"));
+        ConsumerGroupData data = ConsumerGroupCollector.collect(List.of(admin), SovaConfig.forTesting("localhost:9092"));
         assertTrue(data.members().isEmpty());
         assertTrue(data.committedOffsets().isEmpty());
     }
@@ -124,7 +124,7 @@ class ConsumerGroupCollectorTest {
     @Test
     void collectSkipsBrokerCountWhenListingHadNoErrors() throws Exception {
         Admin admin = stubAdmin(List.of(), 3);
-        ConsumerGroupData data = ConsumerGroupCollector.collect(admin, SovaConfig.forTesting("localhost:9092"));
+        ConsumerGroupData data = ConsumerGroupCollector.collect(List.of(admin), SovaConfig.forTesting("localhost:9092"));
         assertTrue(data.members().isEmpty());
         verify(admin, never()).describeCluster();
     }

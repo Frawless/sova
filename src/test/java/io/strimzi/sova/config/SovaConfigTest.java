@@ -54,7 +54,6 @@ class SovaConfigTest {
         assertEquals(8080, config.getManagementPort());
         assertEquals(30000L, config.getCollectIntervalMs());
         assertEquals(4, config.getAdminClientPoolSize());
-        assertTrue(config.isPrerenderMetrics());
     }
 
     @Test
@@ -104,9 +103,6 @@ class SovaConfigTest {
         assertNamesVariable("STRIMZI_ADMIN_CLIENT_POOL_SIZE", "0");
         assertNamesVariable("STRIMZI_ADMIN_CLIENT_POOL_SIZE", "33");
         assertNamesVariable("STRIMZI_ADMIN_CLIENT_POOL_SIZE", "many");
-        // A typo must not quietly turn pre-rendering off, as Boolean.parseBoolean would
-        assertNamesVariable("STRIMZI_PRERENDER_METRICS", "flase");
-        assertNamesVariable("STRIMZI_PRERENDER_METRICS", "0");
     }
 
     private static void assertNamesVariable(String variable, String value) {
@@ -151,8 +147,7 @@ class SovaConfigTest {
                 "STRIMZI_METRICS_PORT", "19404",
                 "STRIMZI_MANAGEMENT_PORT", "18080",
                 "STRIMZI_COLLECT_INTERVAL_MS", "5000",
-                "STRIMZI_ADMIN_CLIENT_POOL_SIZE", "8",
-                "STRIMZI_PRERENDER_METRICS", "FALSE"));
+                "STRIMZI_ADMIN_CLIENT_POOL_SIZE", "8"));
 
         assertEquals("group-.*", config.getGroupPattern().pattern());
         assertEquals("group-internal", config.getGroupExcludePattern().orElseThrow().pattern());
@@ -162,7 +157,6 @@ class SovaConfigTest {
         assertEquals(18080, config.getManagementPort());
         assertEquals(5000L, config.getCollectIntervalMs());
         assertEquals(8, config.getAdminClientPoolSize());
-        assertFalse(config.isPrerenderMetrics());
     }
 
     @Test

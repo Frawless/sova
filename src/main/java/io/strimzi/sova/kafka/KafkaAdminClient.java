@@ -17,13 +17,13 @@ import org.slf4j.LoggerFactory;
 import io.strimzi.sova.config.SovaConfig;
 
 /**
- * Factory that creates the {@link Admin} client used for all Kafka metadata queries.
+ * Factory that creates the {@link Admin} clients used for all Kafka metadata queries.
  *
  * <p>Bootstrap servers, security (TLS, SASL) and any other client setting come from the
  * {@code STRIMZI_KAFKA_ADMIN_CLIENT_CONFIGURATION} environment variable (Kafka client properties,
  * one {@code key=value} per line); its entries are passed to the client as they are.
  *
- * <p>Threading: the produced {@code Admin} instance is a thread-safe Kafka client.
+ * <p>Threading: each produced {@code Admin} instance is a thread-safe Kafka client.
  */
 public class KafkaAdminClient {
     private static final Logger LOGGER = LoggerFactory.getLogger(KafkaAdminClient.class);
@@ -35,20 +35,6 @@ public class KafkaAdminClient {
     }
 
     /**
-     * Creates the {@link Admin} instance from the given config.
-     *
-     * @param config application configuration
-     * @return configured {@link Admin} client
-     */
-    public static Admin create(SovaConfig config) {
-        Properties props = buildProperties(config);
-        LOGGER.info("Creating Kafka AdminClient for bootstrap: {} (topic.regex={}, group.regex={}, collect.interval={}ms)",
-            props.getProperty(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG), config.getTopicPattern(),
-            config.getGroupPattern(), config.getCollectIntervalMs());
-        return Admin.create(props);
-    }
-
-    /**
      * Creates a pool of {@link Admin} instances from the given config.
      *
      * <p>An Admin client keeps one connection per broker and sends one request at a time on it,
@@ -56,21 +42,15 @@ public class KafkaAdminClient {
      * the pool, so that with {@code size} clients up to {@code size} requests run per broker at
      * once. A pool of one issues exactly the requests a single client did.
      *
-     * <p>When the configuration sets {@code client.id}, every client gets it with an index
-     * suffix, so that their metrics and JMX registrations do not clash. When it is not set, Kafka
+     * <p>When the configuration sets {@code client.id} and there are several clients, every client
+     * gets it with an index suffix, so that their metrics and JMX registrations do not clash. When it is not set, Kafka
      * generates a distinct id per client anyway.
      *
      * @param config application configuration
-     * @param size   number of clients, at least 1
+     * @param size   number of clients, at least 1, as {@link SovaConfig} validates
      * @return the clients; if creating one of them fails, those already created are closed
      */
     public static List<Admin> createPool(SovaConfig config, int size) {
-        if (size < 1) {
-            throw new IllegalArgumentException("Admin client pool size must be at least 1, was " + size);
-        }
-        if (size == 1) {
-            return List.of(create(config));
-        }
         Properties base = buildProperties(config);
         String clientId = base.getProperty(CommonClientConfigs.CLIENT_ID_CONFIG);
         LOGGER.info("Creating {} Kafka AdminClients for bootstrap: {} (topic.regex={}, group.regex={}, collect.interval={}ms)",
@@ -82,7 +62,7 @@ public class KafkaAdminClient {
             for (int i = 0; i < size; i++) {
                 Properties props = new Properties();
                 props.putAll(base);
-                if (clientId != null) {
+                if (clientId != null && size > 1) {
                     props.setProperty(CommonClientConfigs.CLIENT_ID_CONFIG, clientId + "-" + i);
                 }
                 admins.add(Admin.create(props));

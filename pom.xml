@@ -166,8 +166,8 @@
       </exclusions>
     </dependency>
 
-    <!-- Prometheus metrics (registry + official /metrics HttpHandler).
-         We mount MetricsHandler on our own JDK HttpServer — never HTTPServer.builder(). -->
+    <!-- Prometheus metrics: the registry and the text format writer. /metrics is Sova's own
+         handler on its own JDK HttpServer — never HTTPServer.builder(). -->
     <dependency>
       <groupId>io.prometheus</groupId>
       <artifactId>prometheus-metrics-core</artifactId>

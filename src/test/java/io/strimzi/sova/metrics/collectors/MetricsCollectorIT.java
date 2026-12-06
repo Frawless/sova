@@ -56,7 +56,7 @@ class MetricsCollectorIT {
 
         SovaConfig config = SovaConfig.forTesting(bootstrapServers);
         registry = new MetricsRegistry();
-        collector = new MetricsCollector(admin, registry, config);
+        collector = new MetricsCollector(List.of(admin), registry, config);
     }
 
     @AfterAll
@@ -270,7 +270,7 @@ class MetricsCollectorIT {
         Map<String, String> env = new HashMap<>(filters);
         env.put("STRIMZI_KAFKA_ADMIN_CLIENT_CONFIGURATION", "bootstrap.servers=" + bootstrapServers);
         MetricsRegistry filteredRegistry = new MetricsRegistry();
-        new MetricsCollector(admin, filteredRegistry, new SovaConfig(env::get)).collectInternal();
+        new MetricsCollector(List.of(admin), filteredRegistry, new SovaConfig(env::get)).collectInternal();
         return filteredRegistry;
     }
 

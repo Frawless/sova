@@ -97,9 +97,7 @@ jobs:
   # and one command that works for both a snapshot and a release.
   publish-snapshot:
     name: Publish snapshot to GHCR
-    needs:
-      - build-sova
-      - perf
+    needs: build-sova
     if: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
     runs-on: ubuntu-latest
     permissions:

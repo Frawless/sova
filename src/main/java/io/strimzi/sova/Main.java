@@ -63,7 +63,7 @@ public class Main {
         LOGGER.info(config.toString());
 
         List<Admin> admins = KafkaAdminClient.createPool(config, config.getAdminClientPoolSize());
-        MetricsRegistry registry = new MetricsRegistry(buildInfo, config.isPrerenderMetrics());
+        MetricsRegistry registry = new MetricsRegistry(buildInfo, true);
         MetricsCollector collector = new MetricsCollector(admins, registry, config);
 
         ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
@@ -77,9 +77,7 @@ public class Main {
                 config.getCollectIntervalMs(),
                 TimeUnit.MILLISECONDS);
 
-        HttpServers servers = config.isPrerenderMetrics()
-                ? HttpServers.start(config.getMetricsPort(), config.getManagementPort(), registry)
-                : HttpServers.start(config.getMetricsPort(), config.getManagementPort(), registry.prometheusRegistry());
+        HttpServers servers = HttpServers.start(config.getMetricsPort(), config.getManagementPort(), registry);
 
         Runtime.getRuntime().addShutdownHook(
                 new Thread(() -> shutdown(servers, scheduler, admins), "sova-shutdown"));

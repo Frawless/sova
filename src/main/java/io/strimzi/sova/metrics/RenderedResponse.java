@@ -13,10 +13,6 @@ import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 
-import io.prometheus.metrics.config.EscapingScheme;
-import io.prometheus.metrics.expositionformats.PrometheusTextFormatWriter;
-import io.prometheus.metrics.model.snapshots.MetricSnapshots;
-
 /**
  * Metric families of one collection cycle, rendered once in the Prometheus text format and
  * compressed, to be served to every scrape until the next cycle.
@@ -48,19 +44,6 @@ public record RenderedResponse(byte[] deflate, int crc, long uncompressedBytes, 
          * @throws IOException if writing fails
          */
         void writeTo(OutputStream out) throws IOException;
-    }
-
-    /**
-     * Renders metric families into compressed Prometheus text. The text is streamed into the
-     * compressor, so the uncompressed text is never held in memory as a whole.
-     *
-     * @param families      the families to render
-     * @param collectedAtMs collection time of the cycle they come from
-     * @return the rendered response
-     */
-    public static RenderedResponse render(MetricSnapshots families, long collectedAtMs) {
-        return render(out -> PrometheusTextFormatWriter.create().write(out, families, EscapingScheme.DEFAULT),
-                collectedAtMs);
     }
 
     /**
