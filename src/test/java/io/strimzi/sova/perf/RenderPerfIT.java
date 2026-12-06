@@ -70,9 +70,14 @@ class RenderPerfIT {
                 snapshot.topicPartitionCounts().size(), snapshot.partitions().size(), snapshot.consumerGroupMembers().size(),
                 snapshot.consumerGroupLags().size(), Runtime.getRuntime().maxMemory() / BYTES_PER_MB, ITERATIONS);
 
-        MetricsRegistry registry = new MetricsRegistry(new BuildInfo("perf", "perf", "perf", "25"), false);
+        MetricsRegistry registry = new MetricsRegistry(new BuildInfo("perf", "perf", "perf", "25"));
         registry.update(snapshot);
         long collectedAtMs = snapshot.collectedAtMs();
+        // update() renders the snapshot in the background; waits for it, so it does not compete
+        // with the phases measured below
+        while (registry.rendered().collectedAtMs() != collectedAtMs) {
+            Thread.onSpinWait();
+        }
 
         // A scrape without pre-rendering: the library's object model of every series, then its text
         // writer. The model also holds the few process and JVM families, a scrape renders anyway.

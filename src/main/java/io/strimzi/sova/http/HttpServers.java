@@ -53,14 +53,11 @@ public final class HttpServers implements AutoCloseable {
      *
      * @param metricsPort    port for {@code /metrics}; {@code 0} binds an ephemeral port
      * @param managementPort port for {@code /healthy} and {@code /ready}; {@code 0} binds an ephemeral port
-     * @param registry       a registry created with pre-rendering on
+     * @param registry       the registry whose prepared response a scrape serves
      * @return the started listeners
      * @throws IOException if either port cannot be bound
      */
     public static HttpServers start(int metricsPort, int managementPort, MetricsRegistry registry) throws IOException {
-        if (registry.rendered() == null) {
-            throw new IllegalArgumentException("The registry does not pre-render the scrape response");
-        }
         hardenJdkHttpServerDefaults();
 
         HttpServer metrics = HttpServer.create(new InetSocketAddress(metricsPort), 0);

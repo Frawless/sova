@@ -99,29 +99,26 @@ public final class MetricsRegistry {
 
     /**
      * The small, cheap families that are rendered on every scrape: the {@code sova_collection_*}
-     * series and the JVM and process instrumentation. With pre-rendering, a scrape serves the
-     * prepared Kafka response followed by these, so they are never older than the scrape.
+     * series and the JVM and process instrumentation. A scrape serves the prepared Kafka
+     * response followed by these, so they are never older than the scrape.
      */
     private final PrometheusRegistry processRegistry = new PrometheusRegistry();
 
-    /** Whether {@link #update(MetricSnapshot)} renders the prepared scrape response. */
-    private final boolean prerender;
-
     /** The prepared scrape response for {@link #current}, or for an older cycle while a render runs. */
     private volatile RenderedResponse rendered;
-    /** Renders one cycle at a time, off the collection thread; {@code null} without pre-rendering. */
-    private final ExecutorService renderer;
+    /** Renders one cycle at a time, off the collection thread. */
+    private final ExecutorService renderer =
+        Executors.newSingleThreadExecutor(Thread.ofVirtual().name("sova-render").factory());
     /** The cycle {@link #rendered} was last rendered from; touched only by {@link #renderer}. */
     private MetricSnapshot lastRendered;
 
     /**
-     * Constructs the registry with the build metadata of the running application, without
-     * pre-rendering.
+     * Constructs the registry with the build metadata of the running application.
      *
-     * @see #MetricsRegistry(BuildInfo, boolean)
+     * @see #MetricsRegistry(BuildInfo)
      */
     public MetricsRegistry() {
-        this(BuildInfo.load(), false);
+        this(BuildInfo.load());
     }
 
     /**
@@ -129,17 +126,12 @@ public final class MetricsRegistry {
      * process instrumentation.
      *
      * @param buildInfo the build metadata to expose in {@code sova_build_info}
-     * @param prerender whether every published cycle is rendered once into a prepared scrape
-     *                  response, see {@link #rendered()}
      */
-    public MetricsRegistry(BuildInfo buildInfo, boolean prerender) {
+    public MetricsRegistry(BuildInfo buildInfo) {
         this.infoSnapshot = MetricsSnapshotRenderer.buildInfo(buildInfo);
-        this.prerender = prerender;
         processRegistry.register(collectionFailures);
         processRegistry.register(collectionDuration);
-        if (prerender) {
-            processRegistry.register(renderDuration);
-        }
+        processRegistry.register(renderDuration);
         // process_* and jvm_* families
         JvmMetrics.builder().register(processRegistry);
         // The full registry is the Kafka families followed by the process ones, so the tests and
@@ -147,13 +139,8 @@ public final class MetricsRegistry {
         // listeners per registry, is registered only once.
         prometheusRegistry.register(this::collectSnapshots);
         prometheusRegistry.register((MultiCollector) processRegistry::scrape);
-        if (prerender) {
-            rendered = render(current);
-            lastRendered = current;
-            renderer = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("sova-render").factory());
-        } else {
-            renderer = null;
-        }
+        rendered = render(current);
+        lastRendered = current;
     }
 
     /**
@@ -164,16 +151,15 @@ public final class MetricsRegistry {
     }
 
     /**
-     * @return the registry of the families rendered on every scrape, which a pre-rendered scrape
-     *         appends to {@link #rendered()}
+     * @return the registry of the families rendered on every scrape, which a scrape appends to
+     *         {@link #rendered()}
      */
     public PrometheusRegistry processRegistry() {
         return processRegistry;
     }
 
     /**
-     * @return the prepared scrape response of the latest rendered cycle, or {@code null} when
-     *         pre-rendering is off
+     * @return the prepared scrape response of the latest rendered cycle
      */
     public RenderedResponse rendered() {
         return rendered;
@@ -187,7 +173,7 @@ public final class MetricsRegistry {
      * leaves the scrape with it. Two overlapping cycles resolve to whichever wrote last — whole,
      * never blended — so no lock is needed here.
      *
-     * <p>With pre-rendering, the cycle is then rendered on a virtual thread, so the collection
+     * <p>The cycle is then rendered on a virtual thread, so the collection
      * thread does not wait for it. Scrapes keep serving the previous prepared response until the
      * render finishes; each render takes the newest cycle, so one published while a render runs
      * replaces any older one still waiting.
@@ -196,9 +182,7 @@ public final class MetricsRegistry {
      */
     public void update(MetricSnapshot snapshot) {
         current = snapshot;
-        if (prerender) {
-            renderer.execute(this::renderLatest);
-        }
+        renderer.execute(this::renderLatest);
     }
 
     /** Renders {@link #current}, unless an earlier task already rendered it. */
@@ -240,8 +224,8 @@ public final class MetricsRegistry {
     }
 
     /**
-     * Renders the latest published cycle now, on the calling thread, whether or not pre-rendering
-     * is on; for measuring what a render costs.
+     * Renders the latest published cycle now, on the calling thread; for measuring what a render
+     * costs.
      *
      * @return the prepared response for the latest cycle
      */

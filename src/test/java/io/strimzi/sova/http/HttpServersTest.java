@@ -19,7 +19,6 @@ import org.junit.jupiter.api.Test;
 import io.prometheus.metrics.model.registry.MultiCollector;
 import io.prometheus.metrics.model.snapshots.MetricSnapshots;
 
-import io.strimzi.sova.metrics.BuildInfo;
 import io.strimzi.sova.metrics.MetricsRegistry;
 import io.strimzi.sova.metrics.TestSnapshots;
 
@@ -43,7 +42,7 @@ class HttpServersTest {
 
     @BeforeEach
     void startServers() throws Exception {
-        registry = new MetricsRegistry(BuildInfo.load(), true);
+        registry = new MetricsRegistry();
         client = HttpClient.newHttpClient();
 
         servers = HttpServers.start(0, 0, registry);
@@ -117,7 +116,7 @@ class HttpServersTest {
 
     @Test
     void readinessDoesNotDependOnCollection() throws Exception {
-        MetricsRegistry sova = new MetricsRegistry(BuildInfo.load(), true);
+        MetricsRegistry sova = new MetricsRegistry();
         sova.update(TestSnapshots.builder().collectedAtMs(0).build());
         try (HttpServers own = HttpServers.start(0, 0, sova)) {
             assertEquals(200, get(own.getManagementPort(), "/ready").statusCode(),

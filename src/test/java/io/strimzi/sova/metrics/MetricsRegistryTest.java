@@ -91,7 +91,8 @@ class MetricsRegistryTest {
                 "sova_last_successful_collection_timestamp_seconds",
                 "sova_build",
                 "sova_collection_failures",
-                "sova_collection_duration_seconds")) {
+                "sova_collection_duration_seconds",
+                "sova_render_duration_seconds")) {
             assertTrue(actualNames.contains(name),
                     "Expected metric '" + name + "' not found among registered names: " + actualNames);
         }
@@ -156,7 +157,7 @@ class MetricsRegistryTest {
      */
     @Test
     void buildInfoLabelsAreExposed() throws IOException {
-        MetricsRegistry custom = new MetricsRegistry(new BuildInfo("1.2.3", "abc1234", "release", "21.0.3"), false);
+        MetricsRegistry custom = new MetricsRegistry(new BuildInfo("1.2.3", "abc1234", "release", "21.0.3"));
 
         String scraped = scrape(custom);
 
@@ -193,7 +194,7 @@ class MetricsRegistryTest {
      */
     @Test
     void aFailedRenderKeepsServingThePreviousResponse() throws InterruptedException {
-        MetricsRegistry prerendering = new MetricsRegistry(BuildInfo.load(), true);
+        MetricsRegistry prerendering = new MetricsRegistry();
         RenderedResponse previous = prerendering.rendered();
         CapturingAppender log = CapturingAppender.attachedTo(MetricsRegistry.class);
         try {
@@ -210,18 +211,17 @@ class MetricsRegistryTest {
     }
 
     /**
-     * Without pre-rendering nothing is rendered per cycle, but the latest cycle can still be
-     * rendered on demand, as the collection perf IT does to measure it.
+     * The latest cycle can be rendered on demand, on the calling thread, as the collection perf IT
+     * does to measure it.
      *
      * @throws IOException if decompressing the rendered text fails
      */
     @Test
-    void renderCurrentRendersTheLatestCycleWithoutPreRendering() throws IOException {
+    void renderCurrentRendersTheLatestCycle() throws IOException {
         registry.update(snapshotForTopic("livetopic"));
 
         RenderedResponse rendered = registry.renderCurrent();
 
-        assertNull(registry.rendered());
         ByteArrayOutputStream text = new ByteArrayOutputStream();
         rendered.writeText(text);
         assertTrue(text.toString(StandardCharsets.UTF_8).contains("topic=\"livetopic\""), text::toString);

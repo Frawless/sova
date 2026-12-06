@@ -20,7 +20,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import io.strimzi.sova.metrics.BuildInfo;
 import io.strimzi.sova.metrics.MetricSnapshot;
 import io.strimzi.sova.metrics.MetricSnapshot.PartitionMetrics;
 import io.strimzi.sova.metrics.MetricsRegistry;
@@ -28,7 +27,6 @@ import io.strimzi.sova.metrics.TestSnapshots;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -43,7 +41,7 @@ class PrerenderedMetricsHandlerTest {
 
     @BeforeEach
     void startServers() throws IOException {
-        registry = new MetricsRegistry(BuildInfo.load(), true);
+        registry = new MetricsRegistry();
         servers = HttpServers.start(0, 0, registry);
         client = HttpClient.newHttpClient();
     }
@@ -116,13 +114,6 @@ class PrerenderedMetricsHandlerTest {
         assertEquals(200, plain.statusCode());
         assertFalse(plain.headers().firstValue("Content-Encoding").isPresent());
         assertEquals(0, plain.body().length);
-    }
-
-    @Test
-    void aRegistryThatDoesNotPreRenderIsRejected() {
-        MetricsRegistry notPrerendering = new MetricsRegistry(BuildInfo.load(), false);
-
-        assertThrows(IllegalArgumentException.class, () -> HttpServers.start(0, 0, notPrerendering));
     }
 
     @Test

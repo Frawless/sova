@@ -63,7 +63,7 @@ public class Main {
         LOGGER.info(config.toString());
 
         List<Admin> admins = KafkaAdminClient.createPool(config, config.getAdminClientPoolSize());
-        MetricsRegistry registry = new MetricsRegistry(buildInfo, true);
+        MetricsRegistry registry = new MetricsRegistry(buildInfo);
         MetricsCollector collector = new MetricsCollector(admins, registry, config);
 
         ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
