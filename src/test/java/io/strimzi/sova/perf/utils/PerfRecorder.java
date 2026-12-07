@@ -71,6 +71,7 @@ public final class PerfRecorder implements AutoCloseable {
     private PerfRecorder(Path dir, List<? extends GenericContainer<?>> nodes, Map<String, Object> runInfo)
             throws IOException, ParseException {
         this.dir = Files.createDirectories(dir);
+
         StringBuilder info = new StringBuilder();
         runInfo.forEach((k, v) -> info.append(k).append('=').append(v).append('\n'));
         info.append("cpus=").append(Runtime.getRuntime().availableProcessors()).append('\n')
@@ -89,6 +90,7 @@ public final class PerfRecorder implements AutoCloseable {
             started.add(cycles::close);
             this.adminMetrics = Csv.open(dir.resolve("admin-metrics.csv"), "cycle,client,group,name,tags,value");
             started.add(adminMetrics::close);
+
             this.debugLog = DebugLog.start(dir.resolve("sova-debug.log"));
             started.add(debugLog::close);
 
@@ -109,6 +111,7 @@ public final class PerfRecorder implements AutoCloseable {
             this.brokerProfiler = new BrokerProfiler(dir, nodes);
             started.add(brokerProfiler::close);
             brokerProfiler.startJfr();
+
             // Its own thread: a stats call to the container runtime can take a second or more
             this.brokerScheduler = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "sova-perf-broker"));
             brokerScheduler.scheduleWithFixedDelay(brokerProfiler, 0, 1, TimeUnit.SECONDS);
@@ -122,6 +125,7 @@ public final class PerfRecorder implements AutoCloseable {
             }
             throw e;
         }
+
         LOGGER.info("Recording the run into {}", dir.toAbsolutePath());
     }
 

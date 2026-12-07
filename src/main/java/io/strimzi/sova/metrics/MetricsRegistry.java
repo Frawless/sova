@@ -191,12 +191,15 @@ public final class MetricsRegistry {
         if (snapshot == lastRendered) {
             return;
         }
+
         // Set first, so a cycle whose render fails is not retried by the tasks queued after it
         lastRendered = snapshot;
+
         try {
             long start = System.nanoTime();
             RenderedResponse next = render(snapshot);
             rendered = next;
+
             long nanos = System.nanoTime() - start;
             renderDuration.set(nanos / 1e9);
             LOGGER.debug("Rendered the scrape response in {} ms: {} MB of text, {} MB compressed",

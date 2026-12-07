@@ -107,7 +107,8 @@ class PrerenderedMetricsHandlerTest {
 
         HttpResponse<byte[]> refused = get("gzip;q=0");
         assertFalse(refused.headers().firstValue("Content-Encoding").isPresent());
-        assertTrue(new String(refused.body(), StandardCharsets.UTF_8).contains("topic=\"livetopic\""));
+        String text = new String(refused.body(), StandardCharsets.UTF_8);
+        assertTrue(text.contains("topic=\"livetopic\""), refused.statusCode() + " " + text);
         assertFalse(get("identity, gzip; Q=0.0").headers().firstValue("Content-Encoding").isPresent());
         assertFalse(get("gzip;q=x").headers().firstValue("Content-Encoding").isPresent());
         assertEquals("gzip", get("gzip;q=0.001").headers().firstValue("Content-Encoding").orElse(""));

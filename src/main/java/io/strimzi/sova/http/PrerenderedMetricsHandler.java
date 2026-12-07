@@ -50,8 +50,10 @@ final class PrerenderedMetricsHandler implements HttpHandler {
                 exchange.sendResponseHeaders(405, -1);
                 return;
             }
+
             exchange.getResponseHeaders().set("Content-Type", PrometheusTextFormatWriter.CONTENT_TYPE);
             RenderedResponse rendered = registry.rendered();
+
             byte[] process;
             try {
                 process = processText();
@@ -61,13 +63,16 @@ final class PrerenderedMetricsHandler implements HttpHandler {
                 exchange.sendResponseHeaders(500, -1);
                 return;
             }
+
             if (acceptsGzip(exchange)) {
                 RenderedResponse.Tail tail = RenderedResponse.Tail.of(process);
                 exchange.getResponseHeaders().set("Content-Encoding", "gzip");
+
                 if ("HEAD".equals(method)) {
                     exchange.sendResponseHeaders(200, -1);
                     return;
                 }
+
                 exchange.sendResponseHeaders(200, rendered.gzipLength(tail));
                 rendered.writeGzip(exchange.getResponseBody(), tail);
             } else {
@@ -75,6 +80,7 @@ final class PrerenderedMetricsHandler implements HttpHandler {
                     exchange.sendResponseHeaders(200, -1);
                     return;
                 }
+
                 exchange.sendResponseHeaders(200, rendered.uncompressedBytes() + process.length);
                 OutputStream body = exchange.getResponseBody();
                 rendered.writeText(body);

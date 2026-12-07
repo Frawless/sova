@@ -77,6 +77,7 @@ class RenderPerfIT {
         MetricsRegistry registry = new MetricsRegistry(new BuildInfo("perf", "perf", "perf", "25"));
         registry.update(snapshot);
         long collectedAtMs = snapshot.collectedAtMs();
+
         // update() renders the snapshot in the background; waits for it, so it does not compete
         // with the phases measured below. A failed render is not retried, hence the deadline.
         long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(RENDER_TIMEOUT_MS);
@@ -199,11 +200,13 @@ class RenderPerfIT {
                 count[0] += len;
             }
         };
+
         try {
             PrometheusTextFormatWriter.create().write(counting, model, EscapingScheme.DEFAULT);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+
         return count[0];
     }
 }

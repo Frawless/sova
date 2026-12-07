@@ -364,12 +364,14 @@ class MetricsRegistryTest {
     void scrapesALargeClusterWithoutFailing() throws IOException {
         Map<TopicPartition, Long> offsets = new HashMap<>();
         Map<String, Integer> partitionCounts = new HashMap<>();
+
         for (int topic = 0; topic < 100; topic++) {
             partitionCounts.put("topic-" + topic, 100);
             for (int partition = 0; partition < 100; partition++) {
                 offsets.put(new TopicPartition("topic-" + topic, partition), 1L);
             }
         }
+
         registry.update(TestSnapshots.builder()
                 .brokerCount(3)
                 .topicPartitionCounts(partitionCounts)
@@ -389,6 +391,7 @@ class MetricsRegistryTest {
         TopicPartition tp = new TopicPartition("t", 0);
         ConsumerGroupTopicPartitionKey cgTpKey = new ConsumerGroupTopicPartitionKey("g", "t", "0");
         ConsumerGroupTopicKey cgTKey = new ConsumerGroupTopicKey("g", "t");
+
         return TestSnapshots.builder()
                 .brokerCount(1)
                 .brokerAddresses(Map.of("0", "broker0:9092"))
@@ -414,6 +417,7 @@ class MetricsRegistryTest {
      */
     private static MetricSnapshot snapshotForTopic(String topic) {
         TopicPartition tp = new TopicPartition(topic, 0);
+
         return TestSnapshots.builder()
                 .brokerCount(1)
                 .brokerAddresses(Map.of("0", "broker0:9092"))
@@ -434,6 +438,7 @@ class MetricsRegistryTest {
     private static MetricSnapshot snapshotForGroup(String group) {
         ConsumerGroupTopicPartitionKey cgtp = new ConsumerGroupTopicPartitionKey(group, "t", "0");
         ConsumerGroupTopicKey cgt = new ConsumerGroupTopicKey(group, "t");
+
         return TestSnapshots.builder()
                 .brokerCount(1)
                 .members(Map.of(group, 1))
@@ -454,6 +459,7 @@ class MetricsRegistryTest {
      */
     private static MetricSnapshot snapshotForGeneration(int generation) {
         TopicPartition tp = new TopicPartition("t", 0);
+
         return TestSnapshots.builder()
                 .brokerCount(generation)
                 .topicPartitionCounts(Map.of("t", generation))

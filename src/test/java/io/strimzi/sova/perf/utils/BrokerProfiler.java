@@ -103,11 +103,13 @@ final class BrokerProfiler implements Runnable {
         };
         DockerClientFactory.instance().client().statsCmd(containerId).withNoStream(true).exec(callback);
         callback.awaitCompletion(10, TimeUnit.SECONDS);
+
         try {
             callback.close();
         } catch (IOException e) {
             // Nothing left to read
         }
+
         return result.get();
     }
 
@@ -176,6 +178,7 @@ final class BrokerProfiler implements Runnable {
                 return false;
             }
         }
+
         return false;
     }
 

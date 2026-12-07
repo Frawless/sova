@@ -79,12 +79,14 @@ final class TopicCollector {
             .names()
             .get();
         List<String> filtered = new ArrayList<>();
+
         for (String topic : allTopics) {
             if (CollectorUtils.matches(topic, config.getTopicPattern(),
                 config.getTopicExcludePattern())) {
                 filtered.add(topic);
             }
         }
+
         LOGGER.debug("Topics: {} total, {} after filtering, listed in {} ms", allTopics.size(), filtered.size(),
             CollectorUtils.msSince(startNs));
 
@@ -95,12 +97,15 @@ final class TopicCollector {
         long describeStartNs = System.nanoTime();
         List<List<String>> chunks = CollectorUtils.chunks(filtered, admins.size());
         Map<String, KafkaFuture<TopicDescription>> futures = new HashMap<>(filtered.size());
+
         for (int i = 0; i < chunks.size(); i++) {
             futures.putAll(admins.get(i).describeTopics(chunks.get(i)).topicNameValues());
         }
         Map<String, TopicDescription> descriptions = CollectorUtils.resolveAll(futures, "topic");
+
         LOGGER.debug("Described {} topics in {} chunk(s) in {} ms", descriptions.size(), chunks.size(),
             CollectorUtils.msSince(describeStartNs));
+
         return buildTopicData(admins, descriptions);
     }
 
@@ -116,6 +121,7 @@ final class TopicCollector {
                 .partitions();
             partitionCounts.put(topic, infos.size());
             List<TopicPartition> topicPartitions = new ArrayList<>(infos.size());
+
             for (TopicPartitionInfo info : infos) {
                 TopicPartition tp = new TopicPartition(topic, info.partition());
                 partitions.put(tp, partitionMetrics(info));
@@ -125,6 +131,7 @@ final class TopicCollector {
         }
 
         OffsetData offsets = collectOffsets(admins, partitionsByTopic, partitions.size());
+
         return new TopicData(partitionCounts, partitions, offsets.latest(), offsets.earliest());
     }
 
@@ -141,6 +148,7 @@ final class TopicCollector {
         boolean underReplicated = info.isr()
             .size() < info.replicas()
             .size();
+
         return new PartitionMetrics(leaderId, info.replicas()
             .size(), info.isr()
             .size(),
@@ -180,8 +188,10 @@ final class TopicCollector {
 
         OffsetData offsets = new OffsetData(resolveOffsets(latest, "latest offset for partition"),
             resolveOffsets(earliest, "earliest offset for partition"));
+
         LOGGER.debug("Listed the offsets of {} partitions in {} chunk(s) in {} ms", partitionCount, chunks.size(),
             CollectorUtils.msSince(startNs));
+
         return offsets;
     }
 
@@ -189,6 +199,7 @@ final class TopicCollector {
     private static void dispatch(Admin admin, Map<TopicPartition, OffsetSpec> request,
                                  Map<TopicPartition, KafkaFuture<ListOffsetsResult.ListOffsetsResultInfo>> futures) {
         ListOffsetsResult result = admin.listOffsets(request);
+
         for (TopicPartition tp : request.keySet()) {
             futures.put(tp, result.partitionResult(tp));
         }
@@ -207,8 +218,10 @@ final class TopicCollector {
             Map<TopicPartition, KafkaFuture<ListOffsetsResult.ListOffsetsResultInfo>> futures, String kind)
         throws InterruptedException, CollectionFailedException {
         Map<TopicPartition, Long> offsets = new HashMap<>(futures.size());
+
         CollectorUtils.resolveAll(futures, kind)
             .forEach((tp, info) -> offsets.put(tp, info.offset()));
+
         return offsets;
     }
 }

@@ -143,6 +143,7 @@ final class SnapshotTextWriter {
         }
         header(name, help);
         byte[] prefix = ascii(name + "{" + firstLabel + "=\"");
+
         for (Map.Entry<K, V> entry : entries) {
             write(prefix);
             labels.write(entry.getKey(), entry.getValue());
@@ -169,13 +170,17 @@ final class SnapshotTextWriter {
 
     private static <K, V> Collection<Map.Entry<K, V>> grouped(Map<K, V> source, Function<K, Object> bucketOf) {
         Map<Object, List<Map.Entry<K, V>>> buckets = new LinkedHashMap<>();
+
         for (Map.Entry<K, V> entry : source.entrySet()) {
             buckets.computeIfAbsent(bucketOf.apply(entry.getKey()), b -> new ArrayList<>()).add(entry);
         }
+
         List<Map.Entry<K, V>> entries = new ArrayList<>(source.size());
+
         for (List<Map.Entry<K, V>> bucket : buckets.values()) {
             entries.addAll(bucket);
         }
+
         return entries;
     }
 
@@ -187,6 +192,7 @@ final class SnapshotTextWriter {
                 present.put(entry.getKey(), true);
             }
         }
+
         family("kafka_consumergroup_state", "The state of a consumer group.", present.entrySet(), "consumergroup",
             (key, flag) -> {
                 labelValue(key.group());
@@ -286,12 +292,15 @@ final class SnapshotTextWriter {
         if (value < 0) {
             target[position++] = '-';
         }
+
         byte[] all = new byte[20];
         int count = digits(Math.abs(value), all, 0);
         int last = count - 1;
+
         while (all[last] == '0') {
             last--;
         }
+
         target[position++] = all[0];
         target[position++] = '.';
         if (last == 0) {
@@ -300,7 +309,9 @@ final class SnapshotTextWriter {
             System.arraycopy(all, 1, target, position, last);
             position += last;
         }
+
         target[position++] = 'E';
+
         return digits(count - 1, target, position);
     }
 
@@ -330,6 +341,7 @@ final class SnapshotTextWriter {
             target[i] = target[j];
             target[j] = b;
         }
+
         return position;
     }
 

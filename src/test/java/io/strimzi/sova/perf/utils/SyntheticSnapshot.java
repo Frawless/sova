@@ -61,6 +61,7 @@ public final class SyntheticSnapshot {
         Map<ConsumerGroupTopicPartitionKey, Long> lags = new HashMap<>();
         Map<ConsumerGroupTopicKey, Long> offsetSums = new HashMap<>();
         Map<ConsumerGroupTopicKey, Long> lagSums = new HashMap<>();
+
         for (int g = 0; g < groups.size(); g++) {
             String group = groups.get(g);
             members.put(group, 1 + random.nextInt(10));
@@ -82,18 +83,22 @@ public final class SyntheticSnapshot {
         }
 
         Map<String, String> brokers = new HashMap<>();
+
         for (int b = 0; b < BROKERS; b++) {
             brokers.put(String.valueOf(b), "broker-" + b + ".kafka.svc:9092");
         }
+
         return new MetricSnapshot(BROKERS, brokers, partitionCounts, partitions, latest, oldest, members,
                 offsets, offsetSums, lags, lagSums, states, System.currentTimeMillis());
     }
 
     private static List<String> names(Random random, String prefix, int count) {
         List<String> names = new ArrayList<>(count);
+
         for (int i = 0; i < count; i++) {
             names.add(prefix + Long.toHexString(random.nextLong()));
         }
+
         return names;
     }
 }

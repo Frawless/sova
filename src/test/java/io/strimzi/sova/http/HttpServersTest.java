@@ -219,6 +219,7 @@ class HttpServersTest {
                 .uri(URI.create("http://localhost:" + port + path))
                 .GET()
                 .build();
+
         return client.send(req, HttpResponse.BodyHandlers.ofString());
     }
 
@@ -227,6 +228,7 @@ class HttpServersTest {
                 .uri(URI.create("http://localhost:" + port + path))
                 .POST(HttpRequest.BodyPublishers.noBody())
                 .build();
+
         return client.send(req, HttpResponse.BodyHandlers.ofString());
     }
 }

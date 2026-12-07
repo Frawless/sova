@@ -55,22 +55,26 @@ final class JvmSampler implements Runnable {
             MemoryUsage heap = ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
             long gcCount = 0;
             long gcTimeMs = 0;
+
             for (GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans()) {
                 gcCount += Math.max(0, gc.getCollectionCount());
                 gcTimeMs += Math.max(0, gc.getCollectionTime());
             }
+
             jvm.println(now + "," + TimeUnit.NANOSECONDS.toMillis(os.getProcessCpuTime()) + "," + heap.getUsed() / BYTES_PER_MB + ","
                     + heap.getCommitted() / BYTES_PER_MB + "," + gcCount + "," + gcTimeMs);
             jvm.flush();
 
             long[] ids = threadBean.getAllThreadIds();
             ThreadInfo[] infos = threadBean.getThreadInfo(ids);
+
             for (int i = 0; i < ids.length; i++) {
                 long cpuNs = threadBean.getThreadCpuTime(ids[i]);
                 if (infos[i] != null && cpuNs > 0) {
                     threads.println(now + "," + Csv.quote(infos[i].getThreadName()) + "," + TimeUnit.NANOSECONDS.toMillis(cpuNs));
                 }
             }
+
             threads.flush();
         } catch (RuntimeException e) {
             // A sampler must never fail the test, and once is enough to know it does not work

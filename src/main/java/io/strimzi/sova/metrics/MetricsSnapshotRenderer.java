@@ -170,6 +170,7 @@ final class MetricsSnapshotRenderer {
         GaugeSnapshot.Builder builder = GaugeSnapshot.builder()
             .name(name)
             .help(help);
+
         for (Map.Entry<K, V> entry : source.entrySet()) {
             builder.dataPoint(GaugeSnapshot.GaugeDataPointSnapshot.builder()
                 .labels(labelsOf.apply(entry.getKey()))
@@ -190,12 +191,14 @@ final class MetricsSnapshotRenderer {
         GaugeSnapshot.Builder builder = GaugeSnapshot.builder()
             .name("kafka_broker_info")
             .help("Information about the Kafka Broker.");
+
         for (Map.Entry<String, String> entry : brokerAddresses.entrySet()) {
             builder.dataPoint(GaugeSnapshot.GaugeDataPointSnapshot.builder()
                 .labels(Labels.of(LABEL_ID, entry.getKey(), LABEL_ADDRESS, entry.getValue()))
                 .value(1)
                 .build());
         }
+
         return builder.build();
     }
 
@@ -210,6 +213,7 @@ final class MetricsSnapshotRenderer {
         GaugeSnapshot.Builder builder = GaugeSnapshot.builder()
             .name("kafka_consumergroup_state")
             .help("The state of a consumer group.");
+
         for (Map.Entry<ConsumerGroupStateKey, Boolean> entry : states.entrySet()) {
             if (Boolean.TRUE.equals(entry.getValue())) {
                 builder.dataPoint(GaugeSnapshot.GaugeDataPointSnapshot.builder()
@@ -221,6 +225,7 @@ final class MetricsSnapshotRenderer {
                     .build());
             }
         }
+
         return builder.build();
     }
 

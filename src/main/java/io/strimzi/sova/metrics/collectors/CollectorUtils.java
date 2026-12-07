@@ -68,13 +68,17 @@ final class CollectorUtils {
     static <T> List<List<T>> chunks(Collection<T> items, int n) {
         int count = Math.min(n, items.size());
         List<List<T>> chunks = new ArrayList<>(count);
+
         for (int i = 0; i < count; i++) {
             chunks.add(new ArrayList<>(items.size() / count + 1));
         }
+
         int i = 0;
+
         for (T item : items) {
             chunks.get(i++ % count).add(item);
         }
+
         return chunks;
     }
 
@@ -111,6 +115,7 @@ final class CollectorUtils {
         throws InterruptedException, CollectionFailedException {
         Map<K, V> resolved = new HashMap<>(futures.size());
         Throwable lastFailure = null;
+
         for (Map.Entry<K, KafkaFuture<V>> entry : futures.entrySet()) {
             try {
                 resolved.put(entry.getKey(), entry.getValue().get());
@@ -121,6 +126,7 @@ final class CollectorUtils {
         }
 
         int failed = futures.size() - resolved.size();
+
         if (failed == 0) {
             return resolved;
         }
@@ -133,6 +139,7 @@ final class CollectorUtils {
         // steadily rising count is how a half-broken cluster or a partial ACL change shows up.
         LOGGER.warn("Dropped {} of {} {} results this cycle, last failure: {}",
             failed, futures.size(), kind, lastFailure.toString());
+
         return resolved;
     }
 }

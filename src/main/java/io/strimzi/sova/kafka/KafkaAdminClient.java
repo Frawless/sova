@@ -53,9 +53,11 @@ public class KafkaAdminClient {
     public static List<Admin> createPool(SovaConfig config, int size) {
         Properties base = buildProperties(config);
         String clientId = base.getProperty(CommonClientConfigs.CLIENT_ID_CONFIG);
+
         LOGGER.info("Creating {} Kafka AdminClients for bootstrap: {} (topic.regex={}, group.regex={}, collect.interval={}ms)",
             size, base.getProperty(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG), config.getTopicPattern(),
             config.getGroupPattern(), config.getCollectIntervalMs());
+
         List<Admin> admins = new ArrayList<>(size);
         boolean created = false;
         try {

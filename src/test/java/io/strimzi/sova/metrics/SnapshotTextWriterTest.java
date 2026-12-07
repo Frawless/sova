@@ -154,6 +154,7 @@ class SnapshotTextWriterTest {
     private static List<List<String>> families(String text) {
         List<List<String>> families = new ArrayList<>();
         List<String> current = null;
+
         for (String line : text.split("\n", -1)) {
             if (line.startsWith("# HELP") || current == null) {
                 current = new ArrayList<>();
@@ -161,11 +162,13 @@ class SnapshotTextWriterTest {
             }
             current.add(line);
         }
+
         for (List<String> family : families) {
             // The two header lines stay first
             int headerLines = Math.min(2, family.size());
             Collections.sort(family.subList(headerLines, family.size()));
         }
+
         return families;
     }
 }

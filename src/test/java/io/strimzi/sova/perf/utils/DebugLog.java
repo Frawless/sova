@@ -39,6 +39,7 @@ final class DebugLog {
                 .setLayout(PatternLayout.newBuilder().withPattern("%d{ISO8601} %-5p [%t] %c{1} - %m%n").build())
                 .build();
         appender.start();
+
         config.addAppender(appender);
 
         // Not additive: the root logger's console appender would print DEBUG too. The console is
@@ -50,6 +51,7 @@ final class DebugLog {
         }
         config.addLogger(LOGGER_NAME, sova);
         context.updateLoggers();
+
         return new DebugLog(context, appender);
     }
 

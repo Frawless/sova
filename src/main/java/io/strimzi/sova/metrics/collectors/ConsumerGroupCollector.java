@@ -125,6 +125,7 @@ final class ConsumerGroupCollector {
                     + "from this cycle. First failure: {}", errors.size(),
                     errors.iterator().next().toString());
         }
+
         List<String> groupIds = new ArrayList<>();
         for (GroupListing listing : allGroups) {
             if (CollectorUtils.matches(listing.groupId(), config.getGroupPattern(),
@@ -132,7 +133,9 @@ final class ConsumerGroupCollector {
                 groupIds.add(listing.groupId());
             }
         }
+
         LOGGER.debug("Consumer groups: {} total, {} after filtering", allGroups.size(), groupIds.size());
+
         return groupIds;
     }
 
@@ -158,7 +161,9 @@ final class ConsumerGroupCollector {
             CollectionFailedException {
         long startNs = System.nanoTime();
         List<String> groupIds = listGroupIds(admins.get(0), config);
+
         LOGGER.debug("Listed consumer groups in {} ms", CollectorUtils.msSince(startNs));
+
         Map<String, Integer> members = new HashMap<>();
         Map<ConsumerGroupStateKey, Boolean> states = new HashMap<>();
 
@@ -174,8 +179,8 @@ final class ConsumerGroupCollector {
         long fetchStartNs = System.nanoTime();
         List<List<String>> chunks = CollectorUtils.chunks(groupIds, admins.size());
         Map<String, KafkaFuture<ConsumerGroupDescription>> describeFutures = new HashMap<>(groupIds.size());
-        Map<String, KafkaFuture<Map<TopicPartition, OffsetAndMetadata>>> offsetFutures =
-                new HashMap<>(groupIds.size());
+        Map<String, KafkaFuture<Map<TopicPartition, OffsetAndMetadata>>> offsetFutures = new HashMap<>(groupIds.size());
+
         for (int i = 0; i < chunks.size(); i++) {
             Admin admin = admins.get(i);
             List<String> chunk = chunks.get(i);
@@ -191,8 +196,8 @@ final class ConsumerGroupCollector {
             }
         }
 
-        Map<String, ConsumerGroupDescription> descriptions =
-                CollectorUtils.resolveAll(describeFutures, "consumer group");
+        Map<String, ConsumerGroupDescription> descriptions =  CollectorUtils.resolveAll(describeFutures, "consumer group");
+
         for (Map.Entry<String, ConsumerGroupDescription> e : descriptions.entrySet()) {
             members.put(e.getKey(), e.getValue().members().size());
             states.put(new ConsumerGroupStateKey(
@@ -201,8 +206,10 @@ final class ConsumerGroupCollector {
 
         ConsumerGroupData data = withCommitted(members, states,
                 CollectorUtils.resolveAll(offsetFutures, "committed offsets for group"));
+
         LOGGER.debug("Described and fetched the offsets of {} groups in {} chunk(s) in {} ms", groupIds.size(),
                 chunks.size(), CollectorUtils.msSince(fetchStartNs));
+
         return data;
     }
 
@@ -236,6 +243,7 @@ final class ConsumerGroupCollector {
             collectGroup(g.getKey(), g.getValue(), topicFilter, topicData,
                     currentOffsets, currentOffsetSums, lags, lagSums);
         }
+
         return new ConsumerGroupData(groups.members(), groups.states(), Map.of(),
                 currentOffsets, currentOffsetSums, lags, lagSums);
     }
@@ -261,6 +269,7 @@ final class ConsumerGroupCollector {
             Map<ConsumerGroupTopicKey, Long> lagSums) {
 
         Map<String, Map<Integer, Long>> committedByTopic = new HashMap<>();
+
         for (Map.Entry<TopicPartition, OffsetAndMetadata> e : offsets.entrySet()) {
             String topic = e.getKey().topic();
             // A null value means the group has no committed offset for this partition. With our
@@ -291,6 +300,7 @@ final class ConsumerGroupCollector {
             }
 
             ConsumerGroupTopicKey cgTKey = new ConsumerGroupTopicKey(gid, topic);
+
             for (int partition = 0; partition < partitionCount; partition++) {
                 ConsumerGroupTopicPartitionKey cgTpKey = new ConsumerGroupTopicPartitionKey(
                         gid, topic, String.valueOf(partition));

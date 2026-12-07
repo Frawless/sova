@@ -136,6 +136,7 @@ class TopicCollectorTest {
     @SuppressWarnings("unchecked")
     private static Admin pooledAdmin() {
         Admin admin = mock(Admin.class);
+
         when(admin.describeTopics(anyCollection())).thenAnswer(invocation -> {
             Map<String, KafkaFuture<TopicDescription>> futures = new HashMap<>();
             for (String topic : (Collection<String>) invocation.getArgument(0)) {
@@ -152,6 +153,7 @@ class TopicCollectorTest {
             when(result.topicNameValues()).thenReturn(futures);
             return result;
         });
+
         when(admin.listOffsets(anyMap())).thenAnswer(invocation -> {
             Map<TopicPartition, KafkaFuture<ListOffsetsResultInfo>> futures = new HashMap<>();
             for (TopicPartition tp : ((Map<TopicPartition, OffsetSpec>) invocation.getArgument(0)).keySet()) {
@@ -159,6 +161,7 @@ class TopicCollectorTest {
             }
             return new ListOffsetsResult(futures);
         });
+
         return admin;
     }
 }

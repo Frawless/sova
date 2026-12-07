@@ -47,6 +47,7 @@ final class BrokerCollector {
             addresses.put(String.valueOf(node.id()), node.host() + ":" + node.port());
         }
         LOGGER.debug("Discovered {} broker(s)", nodes.size());
+
         return new BrokerData(nodes.size(), addresses);
     }
 }

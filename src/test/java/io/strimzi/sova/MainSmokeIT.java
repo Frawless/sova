@@ -135,6 +135,7 @@ class MainSmokeIT {
         pb.redirectOutput(logFile == null
                 ? ProcessBuilder.Redirect.INHERIT
                 : ProcessBuilder.Redirect.to(logFile.toFile()));
+
         return pb.start();
     }
 

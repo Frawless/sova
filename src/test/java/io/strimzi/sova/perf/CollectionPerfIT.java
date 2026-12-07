@@ -191,6 +191,7 @@ class CollectionPerfIT {
         LOGGER.info("Kafka started in {} ms at {}", msSince(start), kafka.getBootstrapServers());
 
         admin = Admin.create(Map.of("bootstrap.servers", kafka.getBootstrapServers()));
+
         try {
             populate(scenario);
         } catch (Exception | AssertionError e) {
@@ -204,9 +205,11 @@ class CollectionPerfIT {
         long deadlineNs = start + TimeUnit.MILLISECONDS.toNanos(POPULATE_TIMEOUT_MS);
         createTopics(scenario.topics(), scenario.partitions());
         LOGGER.info("Created {} topics with {} partitions each in {} ms", scenario.topics(), scenario.partitions(), msSince(start));
+
         start = System.nanoTime();
         awaitGroupCoordinator(groupOffsets(0, scenario.topics(), scenario.partitions(), scenario.topicsPerGroup()), deadlineNs);
         LOGGER.info("Group coordinator ready after {} ms", msSince(start));
+
         start = System.nanoTime();
         commitGroupOffsets(scenario.topics(), scenario.partitions(), scenario.groups(), scenario.topicsPerGroup(), deadlineNs);
         LOGGER.info("Committed offsets for {} groups on {} topics each in {} ms",
@@ -242,6 +245,7 @@ class CollectionPerfIT {
         // -Dsova.perf.adminPoolSize=1 measures a single Admin client, as before the pool
         int adminPoolSize = Integer.getInteger("sova.perf.adminPoolSize", 4);
         LOGGER.info("Sova Admin client pool: {} client(s)", adminPoolSize);
+
         MetricsRegistry registry = new MetricsRegistry();
         SovaConfig config = SovaConfig.forTesting(kafka.getBootstrapServers());
         // Separate clients from the one that populated the cluster, as KafkaAdminClient.createPool makes them
@@ -259,6 +263,7 @@ class CollectionPerfIT {
                     Map.of("scenario", scenario, "adminPoolSize", adminPoolSize, "cycles", CYCLES))
                 : null;
         List<Long> cycleMs = new ArrayList<>();
+
         try {
             MetricsCollector collector = new MetricsCollector(sovaAdmins, registry, config);
             for (int cycleIndex = 0; cycleIndex < CYCLES; cycleIndex++) {
@@ -335,6 +340,7 @@ class CollectionPerfIT {
     private static void createTopics(int topicsCount, int partitions) throws ExecutionException, InterruptedException {
         // Bounded by partitions too, see MAX_PARTITIONS_PER_CREATE
         int batchSize = Math.max(1, Math.min(TOPIC_BATCH, MAX_PARTITIONS_PER_CREATE / partitions));
+
         for (int from = 0; from < topicsCount; from += batchSize) {
             List<NewTopic> batch = new ArrayList<>();
             for (int topic = from; topic < Math.min(from + batchSize, topicsCount); topic++) {
@@ -377,6 +383,7 @@ class CollectionPerfIT {
     private static void commitGroupOffsets(int topics, int partitions, int groups, int topicsPerGroup, long deadlineNs)
             throws InterruptedException {
         Map<String, Map<TopicPartition, OffsetAndMetadata>> pending = new HashMap<>();
+
         for (int g = 0; g < groups; g++) {
             pending.put(GROUP_PREFIX + g, groupOffsets(g, topics, partitions, topicsPerGroup));
         }
@@ -422,6 +429,7 @@ class CollectionPerfIT {
      */
     private static Map<TopicPartition, OffsetAndMetadata> groupOffsets(int g, int topics, int partitions, int topicsPerGroup) {
         Map<TopicPartition, OffsetAndMetadata> offsets = new HashMap<>();
+
         for (int k = 0; k < topicsPerGroup; k++) {
             // 7919 is a prime: multiplying by it scatters a group's topics instead of taking neighbours
             // (plain "% topics" would spread the groups just as evenly). The topic count must not be a
@@ -461,11 +469,13 @@ class CollectionPerfIT {
     private static void appendSummaryRow(String row) throws IOException {
         Path dir = Files.createDirectories(Path.of(System.getProperty("sova.perf.outputDir", "target/sova-perf")));
         Path file = dir.resolve("summary-collection.md");
+
         if (Files.notExists(file)) {
             Files.write(file, List.of("## Collection", "",
                     "| Scenario | Admin clients | Avg cycle | Expected | Limit | Slowest | Pre-render | Compressed | Scrape uncompressed |",
                     "|---|--:|--:|--:|--:|--:|--:|--:|--:|"), StandardCharsets.UTF_8);
         }
+
         Files.write(file, List.of(row), StandardCharsets.UTF_8, StandardOpenOption.APPEND);
     }
 
