@@ -45,10 +45,10 @@ final class ConsumerGroupCollector {
     /**
      * Holds all consumer-group-level collected data.
      *
-     * <p>{@link #collect(Admin, SovaConfig)} fills only {@code members}, {@code states} and
+     * <p>{@link #collect(List, SovaConfig)} fills only {@code members}, {@code states} and
      * {@code committedOffsets}, so that branch of a cycle needs no topic data and can run
      * concurrently with the topic branch.
-     * {@link #computeLag(ConsumerGroupData, Predicate<String>, TopicData)} then fills the offset and lag
+     * {@link #computeLag(ConsumerGroupData, Predicate, TopicData)} then fills the offset and lag
      * maps and drops {@code committedOffsets}.
      *
      * @param members           member counts per group
@@ -228,7 +228,7 @@ final class ConsumerGroupCollector {
      * is reported is all the arithmetic needs from it, and a narrower parameter is one a test can
      * supply without a back door into the config object.
      *
-     * @param groups      what {@link #collect(Admin, SovaConfig)} returned
+     * @param groups      what {@link #collect(List, SovaConfig)} returned
      * @param topicFilter {@code true} for topics that should be reported
      * @param topicData   topic data from the same cycle, used for high-water marks
      * @return assembled consumer group data

@@ -189,6 +189,13 @@ Sova is configured only through environment variables.
 - No `assert` statements (`IllegalToken` rule).
 - No star imports (`AvoidStarImport` rule).
 - No `toLowerCase()`/`toUpperCase()` without `Locale` (use `Locale.ENGLISH`).
+- Separate the logical steps of a method with a blank line; do not write a method as one dense block. Put one:
+  - after a guard clause that returns or throws early;
+  - before and after a `try` or loop that is a step of its own;
+  - between preparing the input, doing the work and handling the result;
+  - in tests, between arrange, act and assert.
+
+  A short method that does one thing needs none. Checkstyle does not check this, so follow the surrounding code (for example `TopicCollector`).
 - DCO sign-off is required on every commit: `git commit -s`.
 
 ---

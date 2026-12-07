@@ -12,6 +12,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeoutException;
 
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import io.strimzi.sova.metrics.MetricSnapshot;
 import io.strimzi.sova.metrics.MetricsRegistry;
 import org.apache.kafka.clients.admin.Admin;
@@ -57,6 +58,9 @@ public class MetricsCollector {
      * @param registry Prometheus metrics registry
      * @param config   application configuration
      */
+    @SuppressFBWarnings(value = "CT_CONSTRUCTOR_THROW", justification = "Not final only so that "
+        + "MetricsCollectorThreadingTest can override collectInternal(); the class has no finalizer and a "
+        + "partially built instance holds nothing it could leak, so the finalizer attack does not apply")
     public MetricsCollector(List<Admin> admins, MetricsRegistry registry, SovaConfig config) {
         if (admins.isEmpty()) {
             throw new IllegalArgumentException("At least one Admin client is needed");

@@ -444,7 +444,7 @@ public final class SovaConfig {
             "\n\tmetricsPort=" + metricsPort +
             "\n\tmanagementPort=" + managementPort +
             "\n\tcollectIntervalMs=" + collectIntervalMs +
-            "\n\tadminApiTimeoutMs=" + getAdminApiTimeoutMs() +
+            "\n\tadminApiTimeoutMs=" + adminApiTimeoutMs +
             "\n\tcollectTimeoutMs=" + getCollectTimeoutMs() +
             "\n\tadminClientPoolSize=" + adminClientPoolSize +
             '}';

@@ -202,6 +202,14 @@
       <version>${log4j2.version}</version>
     </dependency>
 
+    <!-- @SuppressFBWarnings; compile time only, the annotations are not needed at runtime -->
+    <dependency>
+      <groupId>com.github.spotbugs</groupId>
+      <artifactId>spotbugs-annotations</artifactId>
+      <version>${spotbugs.version}</version>
+      <scope>provided</scope>
+    </dependency>
+
     <!-- Test dependencies -->
     <dependency>
       <groupId>org.junit.jupiter</groupId>
