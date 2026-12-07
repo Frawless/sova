@@ -80,26 +80,48 @@ public final class PerfRecorder implements AutoCloseable {
             .append('\n');
         Files.writeString(dir.resolve("run-info.txt"), info);
 
-        this.cycles = Csv.open(dir.resolve("cycles.csv"), "cycle,start_epoch_ms,end_epoch_ms,duration_ms");
-        this.adminMetrics = Csv.open(dir.resolve("admin-metrics.csv"), "cycle,client,group,name,tags,value");
-        this.debugLog = DebugLog.start(dir.resolve("sova-debug.log"));
+        // What has been started so far, undone in reverse order if a later part fails: start()
+        // then returns null, so nobody could close it, and the scheduler threads would keep the
+        // JVM alive
+        List<Runnable> started = new ArrayList<>();
+        try {
+            this.cycles = Csv.open(dir.resolve("cycles.csv"), "cycle,start_epoch_ms,end_epoch_ms,duration_ms");
+            started.add(cycles::close);
+            this.adminMetrics = Csv.open(dir.resolve("admin-metrics.csv"), "cycle,client,group,name,tags,value");
+            started.add(adminMetrics::close);
+            this.debugLog = DebugLog.start(dir.resolve("sova-debug.log"));
+            started.add(debugLog::close);
 
-        this.recording = new Recording(Configuration.getConfiguration("profile"));
-        recording.setName("sova-perf");
-        recording.setToDisk(true);
-        recording.setDestination(dir.resolve("sova.jfr"));
-        recording.enable("jdk.ThreadCPULoad").withPeriod(Duration.ofSeconds(1));
-        recording.start();
+            this.recording = new Recording(Configuration.getConfiguration("profile"));
+            started.add(recording::close);
+            recording.setName("sova-perf");
+            recording.setToDisk(true);
+            recording.setDestination(dir.resolve("sova.jfr"));
+            recording.enable("jdk.ThreadCPULoad").withPeriod(Duration.ofSeconds(1));
+            recording.start();
 
-        this.jvmSampler = new JvmSampler(dir);
-        this.jvmScheduler = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "sova-perf-jvm"));
-        jvmScheduler.scheduleAtFixedRate(jvmSampler, 0, 1, TimeUnit.SECONDS);
+            this.jvmSampler = new JvmSampler(dir);
+            started.add(jvmSampler::close);
+            this.jvmScheduler = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "sova-perf-jvm"));
+            started.add(() -> stop(this.jvmScheduler));
+            jvmScheduler.scheduleAtFixedRate(jvmSampler, 0, 1, TimeUnit.SECONDS);
 
-        this.brokerProfiler = new BrokerProfiler(dir, nodes);
-        brokerProfiler.startJfr();
-        // Its own thread: a stats call to the container runtime can take a second or more
-        this.brokerScheduler = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "sova-perf-broker"));
-        brokerScheduler.scheduleWithFixedDelay(brokerProfiler, 0, 1, TimeUnit.SECONDS);
+            this.brokerProfiler = new BrokerProfiler(dir, nodes);
+            started.add(brokerProfiler::close);
+            brokerProfiler.startJfr();
+            // Its own thread: a stats call to the container runtime can take a second or more
+            this.brokerScheduler = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "sova-perf-broker"));
+            brokerScheduler.scheduleWithFixedDelay(brokerProfiler, 0, 1, TimeUnit.SECONDS);
+        } catch (IOException | ParseException | RuntimeException e) {
+            for (int i = started.size() - 1; i >= 0; i--) {
+                try {
+                    started.get(i).run();
+                } catch (RuntimeException undoFailure) {
+                    e.addSuppressed(undoFailure);
+                }
+            }
+            throw e;
+        }
         LOGGER.info("Recording the run into {}", dir.toAbsolutePath());
     }
 

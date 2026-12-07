@@ -92,15 +92,38 @@ final class PrerenderedMetricsHandler implements HttpHandler {
         return out.toByteArray();
     }
 
-    /** Whether {@code Accept-Encoding} lists gzip; quality values are ignored. */
+    /**
+     * Whether {@code Accept-Encoding} lists gzip with a quality above zero: {@code gzip;q=0}
+     * refuses it. Any other quality counts the same, as there is no other encoding to prefer.
+     */
     private static boolean acceptsGzip(HttpExchange exchange) {
         for (String value : exchange.getRequestHeaders().getOrDefault("Accept-Encoding", List.of())) {
             for (String coding : value.split(",")) {
-                if ("gzip".equalsIgnoreCase(coding.split(";", 2)[0].trim())) {
+                String[] parts = coding.split(";");
+                if ("gzip".equalsIgnoreCase(parts[0].trim()) && quality(parts) > 0) {
                     return true;
                 }
             }
         }
         return false;
+    }
+
+    /**
+     * @param parts a coding and its parameters, split on {@code ;}
+     * @return its {@code q} value, 1 without one, or 0 when it is not a number, so plain text is
+     *         served, which every client can read
+     */
+    private static double quality(String[] parts) {
+        for (int i = 1; i < parts.length; i++) {
+            String parameter = parts[i].trim();
+            if (parameter.regionMatches(true, 0, "q=", 0, 2)) {
+                try {
+                    return Double.parseDouble(parameter.substring(2).trim());
+                } catch (NumberFormatException e) {
+                    return 0;
+                }
+            }
+        }
+        return 1;
     }
 }

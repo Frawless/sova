@@ -34,6 +34,8 @@ import io.strimzi.sova.metrics.MetricsRegistry;
 import io.strimzi.sova.metrics.RenderedResponse;
 import io.strimzi.sova.perf.utils.SyntheticSnapshot;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 /**
  * Measures what rendering one cycle into a scrape response costs, phase by phase, on a synthetic
  * snapshot of the size reported in issue #38. Needs no Kafka cluster.
@@ -53,6 +55,8 @@ import io.strimzi.sova.perf.utils.SyntheticSnapshot;
 class RenderPerfIT {
     /** Sizes are logged in megabytes, as decimal multiples of a byte. */
     private static final long BYTES_PER_MB = 1_000_000L;
+    /** How long the background render of the snapshot may take; a few seconds at the issue's size. */
+    private static final long RENDER_TIMEOUT_MS = 120_000L;
     private static final int WARMUPS = 2;
     private static final int GROUPS = Integer.getInteger("sova.perf.render.groups", 1800);
     private static final int ITERATIONS = Integer.getInteger("sova.perf.render.iterations", 5);
@@ -64,7 +68,7 @@ class RenderPerfIT {
     private String path;
 
     @Test
-    void renderPhases() throws IOException {
+    void renderPhases() throws IOException, InterruptedException {
         MetricSnapshot snapshot = SyntheticSnapshot.issue38(GROUPS);
         line("Snapshot: %,d topics, %,d partitions, %,d groups, %,d lag series; heap max %,d MB; %d iterations",
                 snapshot.topicPartitionCounts().size(), snapshot.partitions().size(), snapshot.consumerGroupMembers().size(),
@@ -74,9 +78,12 @@ class RenderPerfIT {
         registry.update(snapshot);
         long collectedAtMs = snapshot.collectedAtMs();
         // update() renders the snapshot in the background; waits for it, so it does not compete
-        // with the phases measured below
+        // with the phases measured below. A failed render is not retried, hence the deadline.
+        long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(RENDER_TIMEOUT_MS);
         while (registry.rendered().collectedAtMs() != collectedAtMs) {
-            Thread.onSpinWait();
+            assertTrue(System.nanoTime() < deadlineNs,
+                    "The background render did not finish within " + RENDER_TIMEOUT_MS + " ms, see the log for why");
+            Thread.sleep(10);
         }
 
         // A scrape without pre-rendering: the library's object model of every series, then its text

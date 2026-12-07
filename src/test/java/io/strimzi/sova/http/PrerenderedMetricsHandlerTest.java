@@ -102,6 +102,18 @@ class PrerenderedMetricsHandlerTest {
     }
 
     @Test
+    void gzipIsNotServedWhenRefusedWithQualityZero() throws Exception {
+        publishAndAwaitRender(snapshotForTopic("livetopic", 1_000L));
+
+        HttpResponse<byte[]> refused = get("gzip;q=0");
+        assertFalse(refused.headers().firstValue("Content-Encoding").isPresent());
+        assertTrue(new String(refused.body(), StandardCharsets.UTF_8).contains("topic=\"livetopic\""));
+        assertFalse(get("identity, gzip; Q=0.0").headers().firstValue("Content-Encoding").isPresent());
+        assertFalse(get("gzip;q=x").headers().firstValue("Content-Encoding").isPresent());
+        assertEquals("gzip", get("gzip;q=0.001").headers().firstValue("Content-Encoding").orElse(""));
+    }
+
+    @Test
     void headAnswersWithTheHeadersOnly() throws Exception {
         publishAndAwaitRender(snapshotForTopic("livetopic", 1_000L));
 
