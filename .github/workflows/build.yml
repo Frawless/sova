@@ -56,6 +56,37 @@ jobs:
           name: codecov-integration
           fail_ci_if_error: false
 
+  # Runs the perf ITs, see .github/actions/perf-tests, one job per test class so that they run in
+  # parallel, each on its own machine. A failed check, such as a collection cycle over its
+  # scenario's limit, fails the build; the results are archived either way.
+  #
+  # On a CNCF VM runner: Testcontainers needs Docker and the sysctl needs root, which a container
+  # runner does not give, and a standard GitHub runner is too small for the largest clusters.
+  perf:
+    name: Perf ITs (${{ matrix.tests }})
+    # The CNCF 8 CPU, 32 GB VM runner
+    runs-on: cncf-ubuntu-8-32-x86
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      # For publishing the JUnit results as a check run
+      checks: write
+    strategy:
+      # Each class reports, even when the other one fails
+      fail-fast: false
+      matrix:
+        tests:
+          - RenderPerfIT
+          - CollectionPerfIT
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run perf tests
+        uses: ./.github/actions/perf-tests
+        with:
+          name: ${{ matrix.tests }}
+          tests: ${{ matrix.tests }}
+
   # Publishes the dist ZIP to GHCR as an OCI artifact on every push to main, so that
   # strimzi-kafka-operator can consume a snapshot build before Sova has GitHub release.
   #

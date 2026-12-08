@@ -53,6 +53,7 @@ class SovaConfigTest {
         assertEquals(9404, config.getMetricsPort());
         assertEquals(8080, config.getManagementPort());
         assertEquals(30000L, config.getCollectIntervalMs());
+        assertEquals(4, config.getAdminClientPoolSize());
     }
 
     @Test
@@ -99,6 +100,9 @@ class SovaConfigTest {
         assertNamesVariable("STRIMZI_COLLECT_INTERVAL_MS", "-1");
         // Too large for interval arithmetic to stay safe
         assertNamesVariable("STRIMZI_COLLECT_INTERVAL_MS", String.valueOf(Long.MAX_VALUE));
+        assertNamesVariable("STRIMZI_ADMIN_CLIENT_POOL_SIZE", "0");
+        assertNamesVariable("STRIMZI_ADMIN_CLIENT_POOL_SIZE", "33");
+        assertNamesVariable("STRIMZI_ADMIN_CLIENT_POOL_SIZE", "many");
     }
 
     private static void assertNamesVariable(String variable, String value) {
@@ -142,7 +146,8 @@ class SovaConfigTest {
                 "STRIMZI_TOPIC_EXCLUDE_REGEX", "topic-internal",
                 "STRIMZI_METRICS_PORT", "19404",
                 "STRIMZI_MANAGEMENT_PORT", "18080",
-                "STRIMZI_COLLECT_INTERVAL_MS", "5000"));
+                "STRIMZI_COLLECT_INTERVAL_MS", "5000",
+                "STRIMZI_ADMIN_CLIENT_POOL_SIZE", "8"));
 
         assertEquals("group-.*", config.getGroupPattern().pattern());
         assertEquals("group-internal", config.getGroupExcludePattern().orElseThrow().pattern());
@@ -151,6 +156,7 @@ class SovaConfigTest {
         assertEquals(19404, config.getMetricsPort());
         assertEquals(18080, config.getManagementPort());
         assertEquals(5000L, config.getCollectIntervalMs());
+        assertEquals(8, config.getAdminClientPoolSize());
     }
 
     @Test

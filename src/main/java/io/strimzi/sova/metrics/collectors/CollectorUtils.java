@@ -4,10 +4,14 @@
  */
 package io.strimzi.sova.metrics.collectors;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 import org.apache.kafka.common.KafkaFuture;
@@ -44,6 +48,41 @@ final class CollectorUtils {
     }
 
     /**
+     * @param startNs a {@link System#nanoTime()} reading
+     * @return milliseconds elapsed since it
+     */
+    static long msSince(long startNs) {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
+    }
+
+    /**
+     * Splits items into at most {@code n} chunks of nearly equal size, one per Admin client of
+     * the pool, dealt round robin so that a run of large topics or busy groups is spread over the
+     * chunks. No chunk is empty, so there are fewer than {@code n} when there are fewer items.
+     *
+     * @param items the items to split
+     * @param n     the number of chunks wanted, at least 1
+     * @param <T>   item type
+     * @return the chunks, none of them empty; no chunk at all for no items
+     */
+    static <T> List<List<T>> chunks(Collection<T> items, int n) {
+        int count = Math.min(n, items.size());
+        List<List<T>> chunks = new ArrayList<>(count);
+
+        for (int i = 0; i < count; i++) {
+            chunks.add(new ArrayList<>(items.size() / count + 1));
+        }
+
+        int i = 0;
+
+        for (T item : items) {
+            chunks.get(i++ % count).add(item);
+        }
+
+        return chunks;
+    }
+
+    /**
      * Resolves a map of per-element AdminClient futures, dropping the ones that failed.
      *
      * <p>The batch variants ({@code allTopicNames()}, {@code all()}) fail wholesale if any single
@@ -76,6 +115,7 @@ final class CollectorUtils {
         throws InterruptedException, CollectionFailedException {
         Map<K, V> resolved = new HashMap<>(futures.size());
         Throwable lastFailure = null;
+
         for (Map.Entry<K, KafkaFuture<V>> entry : futures.entrySet()) {
             try {
                 resolved.put(entry.getKey(), entry.getValue().get());
@@ -86,6 +126,7 @@ final class CollectorUtils {
         }
 
         int failed = futures.size() - resolved.size();
+
         if (failed == 0) {
             return resolved;
         }
@@ -98,6 +139,7 @@ final class CollectorUtils {
         // steadily rising count is how a half-broken cluster or a partial ACL change shows up.
         LOGGER.warn("Dropped {} of {} {} results this cycle, last failure: {}",
             failed, futures.size(), kind, lastFailure.toString());
+
         return resolved;
     }
 }

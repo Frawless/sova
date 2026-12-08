@@ -6,6 +6,8 @@ package io.strimzi.sova.metrics.collectors;
 
 import java.io.IOException;
 import java.lang.reflect.Proxy;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -20,6 +22,7 @@ import io.strimzi.sova.config.SovaConfig;
 import io.strimzi.sova.metrics.MetricsRegistry;
 
 import static io.strimzi.sova.metrics.TestSnapshots.scrape;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -29,6 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SuppressWarnings("checkstyle:ClassDataAbstractionCoupling")
 class MetricsCollectorThreadingTest {
     private static final SovaConfig CONFIG = SovaConfig.forTesting("localhost:9092");
+    /** For tests that never reach the Admin client; List.of rejects null. */
+    private static final List<Admin> NO_ADMIN = Collections.singletonList(null);
 
     /**
      * An {@link Error} thrown on the scheduler thread must not escape {@code collect()}: a
@@ -38,7 +43,7 @@ class MetricsCollectorThreadingTest {
     void anErrorInOneCycleDoesNotStopTheSchedule() throws InterruptedException {
         AtomicInteger runs = new AtomicInteger();
         CountDownLatch secondCycleRan = new CountDownLatch(1);
-        MetricsCollector collector = new MetricsCollector(null, new MetricsRegistry(), CONFIG) {
+        MetricsCollector collector = new MetricsCollector(NO_ADMIN, new MetricsRegistry(), CONFIG) {
             @Override
             void collectInternal() {
                 if (runs.incrementAndGet() == 1) {
@@ -66,7 +71,7 @@ class MetricsCollectorThreadingTest {
      */
     @Test
     void anInterruptedCycleRestoresTheInterruptFlag() {
-        MetricsCollector collector = new MetricsCollector(null, new MetricsRegistry(), CONFIG) {
+        MetricsCollector collector = new MetricsCollector(NO_ADMIN, new MetricsRegistry(), CONFIG) {
             @Override
             void collectInternal() throws InterruptedException {
                 throw new InterruptedException("simulated shutdown");
@@ -118,10 +123,18 @@ class MetricsCollectorThreadingTest {
                     throw new IllegalStateException("simulated failure in " + method.getName());
                 });
 
-        new MetricsCollector(admin, new MetricsRegistry(), CONFIG).collect();
+        new MetricsCollector(List.of(admin), new MetricsRegistry(), CONFIG).collect();
 
         assertTrue(slowBranchFinished.get(),
                 "collect() must wait for its branch threads, not just interrupt them");
+    }
+
+    @Test
+    void anEmptyAdminPoolIsRejected() {
+        MetricsRegistry registry = new MetricsRegistry();
+        List<Admin> noAdmins = List.of();
+
+        assertThrows(IllegalArgumentException.class, () -> new MetricsCollector(noAdmins, registry, CONFIG));
     }
 
     /**
@@ -133,7 +146,7 @@ class MetricsCollectorThreadingTest {
     @Test
     void failedCycleIncrementsFailureCounter() throws IOException {
         MetricsRegistry registry = new MetricsRegistry();
-        MetricsCollector collector = new MetricsCollector(null, registry, CONFIG);
+        MetricsCollector collector = new MetricsCollector(NO_ADMIN, registry, CONFIG);
 
         collector.collect();
         collector.collect();
@@ -149,7 +162,7 @@ class MetricsCollectorThreadingTest {
     @Test
     void successfulCycleDoesNotIncrementFailureCounter() throws IOException {
         MetricsRegistry registry = new MetricsRegistry();
-        MetricsCollector collector = new MetricsCollector(null, registry, CONFIG) {
+        MetricsCollector collector = new MetricsCollector(NO_ADMIN, registry, CONFIG) {
             @Override
             void collectInternal() {
                 // returns normally: a successful cycle
@@ -169,7 +182,7 @@ class MetricsCollectorThreadingTest {
     @Test
     void interruptedCycleIsNotCountedAsFailure() throws IOException {
         MetricsRegistry registry = new MetricsRegistry();
-        MetricsCollector collector = new MetricsCollector(null, registry, CONFIG) {
+        MetricsCollector collector = new MetricsCollector(NO_ADMIN, registry, CONFIG) {
             @Override
             void collectInternal() throws InterruptedException {
                 throw new InterruptedException("simulated shutdown");
@@ -203,7 +216,7 @@ class MetricsCollectorThreadingTest {
         MetricsRegistry registry = new MetricsRegistry();
 
         long startNs = System.nanoTime();
-        new MetricsCollector(admin, registry, config).collect();
+        new MetricsCollector(List.of(admin), registry, config).collect();
         long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
 
         assertTrue(elapsedMs < 5_000, "collect() took " + elapsedMs + " ms");

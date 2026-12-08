@@ -6,6 +6,12 @@ package io.strimzi.sova.metrics;
 
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import io.prometheus.metrics.core.metrics.Counter;
 import io.prometheus.metrics.core.metrics.Gauge;
@@ -19,8 +25,8 @@ import io.prometheus.metrics.model.snapshots.MetricSnapshots;
  * Holds the most recently collected {@link MetricSnapshot} in a {@code volatile} field and
  * registers a single {@link MultiCollector} with the Prometheus registry.
  *
- * <p>{@link #update(MetricSnapshot)} is one reference swap; every scrape reads that reference
- * once and builds all metric families from it via {@link MetricsSnapshotRenderer}. This makes a scrape
+ * <p>{@link #update(MetricSnapshot)} is one reference swap; every render reads that reference
+ * once and writes all Kafka families from it, see {@link #render(MetricSnapshot)}. This makes a scrape
  * atomic — it reflects exactly one collection cycle — and makes series disappear when they
  * leave the cluster, because nothing is carried over from the previous call.
  *
@@ -28,10 +34,14 @@ import io.prometheus.metrics.model.snapshots.MetricSnapshots;
  * process-level series registered directly on the registry, not part of {@link MetricSnapshot}, so
  * invariant 6 (a scrape serves exactly one cycle) applies only to the Kafka series.
  */
-public class MetricsRegistry {
+public final class MetricsRegistry {
+    private static final Logger LOGGER = LoggerFactory.getLogger(MetricsRegistry.class);
+    /** Sizes are logged in megabytes, as decimal multiples of a byte. */
+    private static final long BYTES_PER_MB = 1_000_000L;
+
     /**
-     * The Prometheus registry this instance collects into, and the one the {@code /metrics}
-     * handler scrapes.
+     * Every family, rendered by the library on each scrape: the reference the pre-rendered
+     * response is checked and measured against.
      *
      * <p>Deliberately not {@code PrometheusRegistry.defaultRegistry}: a JVM-global registry means
      * construction order decides whether anything else registered there survives, and the only
@@ -82,6 +92,26 @@ public class MetricsRegistry {
         .help("Duration of the last finished collection cycle, successful or failed")
         .build();
 
+    private final Gauge renderDuration = Gauge.builder()
+        .name("sova_render_duration_seconds")
+        .help("Duration of the last rendering of the Kafka series into the prepared scrape response")
+        .build();
+
+    /**
+     * The small, cheap families that are rendered on every scrape: the {@code sova_collection_*}
+     * series and the JVM and process instrumentation. A scrape serves the prepared Kafka
+     * response followed by these, so they are never older than the scrape.
+     */
+    private final PrometheusRegistry processRegistry = new PrometheusRegistry();
+
+    /** The prepared scrape response for {@link #current}, or for an older cycle while a render runs. */
+    private volatile RenderedResponse rendered;
+    /** Renders one cycle at a time, off the collection thread. */
+    private final ExecutorService renderer =
+        Executors.newSingleThreadExecutor(Thread.ofVirtual().name("sova-render").factory());
+    /** The cycle {@link #rendered} was last rendered from; touched only by {@link #renderer}. */
+    private MetricSnapshot lastRendered;
+
     /**
      * Constructs the registry with the build metadata of the running application.
      *
@@ -99,19 +129,40 @@ public class MetricsRegistry {
      */
     public MetricsRegistry(BuildInfo buildInfo) {
         this.infoSnapshot = MetricsSnapshotRenderer.buildInfo(buildInfo);
-        prometheusRegistry.register(this::collectSnapshots);
-        prometheusRegistry.register(collectionFailures);
-        prometheusRegistry.register(collectionDuration);
+        processRegistry.register(collectionFailures);
+        processRegistry.register(collectionDuration);
+        processRegistry.register(renderDuration);
         // process_* and jvm_* families
-        JvmMetrics.builder()
-            .register(prometheusRegistry);
+        JvmMetrics.builder().register(processRegistry);
+        // The full registry is the Kafka families followed by the process ones, so the tests and
+        // the render perf IT see every family, and the JVM instrumentation, which installs GC
+        // listeners per registry, is registered only once.
+        prometheusRegistry.register(this::collectSnapshots);
+        prometheusRegistry.register((MultiCollector) processRegistry::scrape);
+        rendered = render(current);
+        lastRendered = current;
     }
 
     /**
-     * @return the registry a scrape must read, for the {@code /metrics} handler to bind to
+     * @return every family, rendered by the library on each scrape; for tests and measurements
      */
     public PrometheusRegistry prometheusRegistry() {
         return prometheusRegistry;
+    }
+
+    /**
+     * @return the registry of the families rendered on every scrape, which a scrape appends to
+     *         {@link #rendered()}
+     */
+    public PrometheusRegistry processRegistry() {
+        return processRegistry;
+    }
+
+    /**
+     * @return the prepared scrape response of the latest rendered cycle
+     */
+    public RenderedResponse rendered() {
+        return rendered;
     }
 
     /**
@@ -122,10 +173,67 @@ public class MetricsRegistry {
      * leaves the scrape with it. Two overlapping cycles resolve to whichever wrote last — whole,
      * never blended — so no lock is needed here.
      *
+     * <p>The cycle is then rendered on a virtual thread, so the collection
+     * thread does not wait for it. Scrapes keep serving the previous prepared response until the
+     * render finishes; each render takes the newest cycle, so one published while a render runs
+     * replaces any older one still waiting.
+     *
      * @param snapshot the freshly collected metric values
      */
     public void update(MetricSnapshot snapshot) {
         current = snapshot;
+        renderer.execute(this::renderLatest);
+    }
+
+    /** Renders {@link #current}, unless an earlier task already rendered it. */
+    private void renderLatest() {
+        MetricSnapshot snapshot = current;
+        if (snapshot == lastRendered) {
+            return;
+        }
+
+        // Set first, so a cycle whose render fails is not retried by the tasks queued after it
+        lastRendered = snapshot;
+
+        try {
+            long start = System.nanoTime();
+            RenderedResponse next = render(snapshot);
+            rendered = next;
+
+            long nanos = System.nanoTime() - start;
+            renderDuration.set(nanos / 1e9);
+            LOGGER.debug("Rendered the scrape response in {} ms: {} MB of text, {} MB compressed",
+                TimeUnit.NANOSECONDS.toMillis(nanos), next.uncompressedBytes() / BYTES_PER_MB,
+                next.deflate().length / BYTES_PER_MB);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Rendering the scrape response failed, the previous one keeps being served", e);
+        }
+    }
+
+    /**
+     * Renders the Kafka families of one cycle and {@code sova_build_info} into a prepared scrape
+     * response.
+     *
+     * @param snapshot the cycle to render
+     * @return the prepared response
+     */
+    public RenderedResponse render(MetricSnapshot snapshot) {
+        MetricSnapshots sovaFamilies = MetricsSnapshotRenderer.sovaFamilies(snapshot, infoSnapshot);
+        return RenderedResponse.render(out -> {
+            // Written straight from the snapshot: building the library's object model of every
+            // series first is most of the cost of a render on a large cluster
+            SnapshotTextWriter.write(snapshot, sovaFamilies, out);
+        }, snapshot.collectedAtMs());
+    }
+
+    /**
+     * Renders the latest published cycle now, on the calling thread; for measuring what a render
+     * costs.
+     *
+     * @return the prepared response for the latest cycle
+     */
+    public RenderedResponse renderCurrent() {
+        return render(current);
     }
 
     /**

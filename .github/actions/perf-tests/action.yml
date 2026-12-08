@@ -1,0 +1,91 @@
+name: "Perf tests"
+description: >
+  Runs the perf ITs: the render on a synthetic snapshot of the size in issue #38, and collection
+  cycles against real clusters of up to 168k partitions and 2.5M lag series. Fails when any check
+  fails, such as a cycle over its scenario's limit. Publishes the JUnit results and archives the
+  results, with the JFR profiles of Sova and the brokers, whether the run passed or not.
+  The repository must be checked out before, and the calling job needs the checks: write permission
+  for the JUnit results.
+
+inputs:
+  javaVersion:
+    description: "Java version to run the tests on"
+    required: false
+    default: "21"
+  tests:
+    description: "The perf ITs to run, as failsafe's it.test"
+    required: false
+    default: "RenderPerfIT,CollectionPerfIT"
+  scenario:
+    description: "Runs only the collection scenarios whose name contains this text; all of them when empty"
+    required: false
+    default: ""
+  name:
+    description: "Names this run in the test report, the summary and the archived results, which must be unique per workflow run"
+    required: false
+    default: "all"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Java and Maven
+      uses: strimzi/github-actions/.github/actions/dependencies/setup-java@bb4758d4afacd9c0ff8f426395bbbece41fd142a # v4.0
+      with:
+        javaVersion: ${{ inputs.javaVersion }}
+
+    # The broker memory-maps two index files per partition, and the largest scenarios have far
+    # more partitions than the default limit of 65530 mappings allows
+    - name: Raise vm.max_map_count
+      shell: bash
+      run: sudo sysctl -w vm.max_map_count=1000000
+
+    # Without the coverage agent, which would slow down Sova's own classes only and so skew the
+    # measurements. The heap is the 6 GB of the cluster in issue #38, see RenderPerfIT.
+    - name: Run perf ITs
+      shell: bash
+      env:
+        TESTS: ${{ inputs.tests }}
+        SCENARIO: ${{ inputs.scenario }}
+      run: |
+        set -o pipefail
+        mvn -B verify -Pfailsafe -Dskip.surefire=true -Djacoco.skip=true -DargLine=-Xmx6g \
+          -Dit.test="$TESTS" -Dsova.perf=true -Dsova.perf.scenario="$SCENARIO" 2>&1 | tee perf.log
+
+    # The perf ITs write the Markdown tables, before their assertions, so a failed run has them too
+    - name: Summarize results
+      if: ${{ always() }}
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+      run: |
+        {
+          echo "# Perf: $NAME"
+          for summary in target/sova-perf/summary-*.md; do
+            # Without a match the glob stays as it is
+            if [ -f "$summary" ]; then
+              cat "$summary"
+              echo
+            fi
+          done
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Publish test results
+      if: ${{ always() }}
+      uses: dorny/test-reporter@a43b3a5f7366b97d083190328d2c652e1a8b6aa2 # v3.0.0
+      with:
+        name: "Perf Tests (${{ inputs.name }})"
+        path: "target/failsafe-reports/TEST-*.xml"
+        reporter: java-junit
+        fail-on-error: false
+
+    - name: Archive results
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: perf-results-${{ inputs.name }}
+        path: |
+          perf.log
+          target/sova-perf/
+          target/failsafe-reports/
+        retention-days: 30
+        if-no-files-found: warn

@@ -108,6 +108,7 @@ The `process_*` and `jvm_*` families are exported too.
 | `STRIMZI_METRICS_PORT`                     | `9404`       | Port for `/metrics` endpoint; must differ from `STRIMZI_MANAGEMENT_PORT`                                                  |
 | `STRIMZI_MANAGEMENT_PORT`                  | `8080`       | Port for `/healthy` and `/ready` endpoints                                                                                |
 | `STRIMZI_COLLECT_INTERVAL_MS`              | `30000`      | Metrics collection interval in milliseconds                                                                               |
+| `STRIMZI_ADMIN_CLIENT_POOL_SIZE`           | `4`          | Number of Kafka Admin clients (1-32) the large describe and offset calls are split over; `1` uses a single client        |
 | `STRIMZI_LOG_LEVEL`                        | `INFO`       | Root log level                                                                                                            |
 | `STRIMZI_AC_LOG_LEVEL`                     | `WARN`       | Log level for the `org.apache.kafka` logger                                                                               |
 
@@ -130,6 +131,14 @@ A dead cluster is still counted as a failed cycle after about one API timeout, n
 `/ready` is also 200 while the JVM can answer.
 Staleness is exposed as metrics instead: alert on `time() - sova_last_successful_collection_timestamp_seconds`.
 Before the first cycle completes, `/metrics` serves an empty snapshot and that timestamp reads `0`.
+
+### Sizing
+
+Memory and cycle time grow with the number of partition-level lag series (groups × the partitions of the topics each group commits to), not with the number of topics or groups alone.
+The figures below were measured on a test cluster and are a starting point, not a guarantee.
+
+* **Heap**: the live set after a collection is about 0.7 GB per million lag series (about 3.4 GB at 5M series). Set the maximum heap (`-Xmx`) with headroom above that.
+* **Admin client pool**: if `sova_collection_duration_seconds` gets close to `STRIMZI_COLLECT_INTERVAL_MS`, raise `STRIMZI_ADMIN_CLIENT_POOL_SIZE`. At 2.5M lag series, a pool of 4 gave 21–25 s cycles and a pool of 8 gave 5–8 s. Each extra client adds a network thread and one connection per broker.
 
 ---
 

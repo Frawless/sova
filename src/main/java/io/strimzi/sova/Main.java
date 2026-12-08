@@ -6,6 +6,7 @@ package io.strimzi.sova;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -61,9 +62,9 @@ public class Main {
         // Kafka client properties, never their values, which can carry credentials.
         LOGGER.info(config.toString());
 
-        Admin admin = KafkaAdminClient.create(config);
+        List<Admin> admins = KafkaAdminClient.createPool(config, config.getAdminClientPoolSize());
         MetricsRegistry registry = new MetricsRegistry(buildInfo);
-        MetricsCollector collector = new MetricsCollector(admin, registry, config);
+        MetricsCollector collector = new MetricsCollector(admins, registry, config);
 
         ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
         // Fixed delay, not fixed rate: a cycle makes several sequential AdminClient calls, each
@@ -76,14 +77,13 @@ public class Main {
                 config.getCollectIntervalMs(),
                 TimeUnit.MILLISECONDS);
 
-        HttpServers servers = HttpServers.start(
-                config.getMetricsPort(), config.getManagementPort(), registry.prometheusRegistry());
+        HttpServers servers = HttpServers.start(config.getMetricsPort(), config.getManagementPort(), registry);
 
         Runtime.getRuntime().addShutdownHook(
-                new Thread(() -> shutdown(servers, scheduler, admin), "sova-shutdown"));
+                new Thread(() -> shutdown(servers, scheduler, admins), "sova-shutdown"));
     }
 
-    private static void shutdown(HttpServers servers, ScheduledExecutorService scheduler, Admin admin) {
+    private static void shutdown(HttpServers servers, ScheduledExecutorService scheduler, List<Admin> admins) {
         LOGGER.info("Shutting down...");
         servers.close();
         scheduler.shutdownNow();
@@ -94,6 +94,6 @@ public class Main {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        admin.close(SHUTDOWN_TIMEOUT);
+        KafkaAdminClient.closeAll(admins, SHUTDOWN_TIMEOUT);
     }
 }

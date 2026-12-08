@@ -45,10 +45,10 @@ final class ConsumerGroupCollector {
     /**
      * Holds all consumer-group-level collected data.
      *
-     * <p>{@link #collect(Admin, SovaConfig)} fills only {@code members}, {@code states} and
+     * <p>{@link #collect(List, SovaConfig)} fills only {@code members}, {@code states} and
      * {@code committedOffsets}, so that branch of a cycle needs no topic data and can run
      * concurrently with the topic branch.
-     * {@link #computeLag(ConsumerGroupData, Predicate<String>, TopicData)} then fills the offset and lag
+     * {@link #computeLag(ConsumerGroupData, Predicate, TopicData)} then fills the offset and lag
      * maps and drops {@code committedOffsets}.
      *
      * @param members           member counts per group
@@ -125,6 +125,7 @@ final class ConsumerGroupCollector {
                     + "from this cycle. First failure: {}", errors.size(),
                     errors.iterator().next().toString());
         }
+
         List<String> groupIds = new ArrayList<>();
         for (GroupListing listing : allGroups) {
             if (CollectorUtils.matches(listing.groupId(), config.getGroupPattern(),
@@ -132,14 +133,22 @@ final class ConsumerGroupCollector {
                 groupIds.add(listing.groupId());
             }
         }
+
         LOGGER.debug("Consumer groups: {} total, {} after filtering", allGroups.size(), groupIds.size());
+
         return groupIds;
     }
 
     /**
-     * Lists, describes, and fetches committed offsets for the filtered consumer groups.
+     * Lists, describes, and fetches committed offsets for the filtered consumer groups, splitting
+     * the describe and offset calls over the given Admin clients.
      *
-     * @param admin  Kafka AdminClient
+     * <p>The Admin client already batches both calls per group coordinator, but sends one
+     * request at a time per broker, so a coordinator's describe and offset fetch for all of its
+     * groups run one after the other and its whole OffsetFetch response is parsed on one client
+     * thread. With the groups split into one chunk per client, the chunks run in parallel.
+     *
+     * @param admins Kafka AdminClients, at least one; the listing uses the first
      * @param config application configuration
      * @return group membership, state, and committed offsets
      * @throws ExecutionException   on AdminClient error
@@ -147,10 +156,14 @@ final class ConsumerGroupCollector {
      * @throws CollectionFailedException if listing groups failed on every broker, or if no group
      *                                   description or offset lookup succeeded
      */
-    static ConsumerGroupData collect(Admin admin, SovaConfig config)
+    static ConsumerGroupData collect(List<Admin> admins, SovaConfig config)
             throws ExecutionException, InterruptedException,
             CollectionFailedException {
-        List<String> groupIds = listGroupIds(admin, config);
+        long startNs = System.nanoTime();
+        List<String> groupIds = listGroupIds(admins.get(0), config);
+
+        LOGGER.debug("Listed consumer groups in {} ms", CollectorUtils.msSince(startNs));
+
         Map<String, Integer> members = new HashMap<>();
         Map<ConsumerGroupStateKey, Boolean> states = new HashMap<>();
 
@@ -158,30 +171,46 @@ final class ConsumerGroupCollector {
             return withCommitted(members, states, Map.of());
         }
 
-        // Per-group futures rather than all(): a group deleted between listGroups and
-        // describeConsumerGroups must cost us that group, not the whole cycle.
-        Map<String, ConsumerGroupDescription> descriptions = CollectorUtils.resolveAll(
-                admin.describeConsumerGroups(groupIds).describedGroups(), "consumer group");
+        // Every request is dispatched before any is resolved: the descriptions and the committed
+        // offsets do not depend on each other, and each chunk runs on its own client. Per-group
+        // futures rather than all(): a group deleted between listGroups and these calls must cost
+        // us that group, not the whole cycle. They are resolved as one batch per kind, so a chunk
+        // that only held deleted groups does not fail the cycle.
+        long fetchStartNs = System.nanoTime();
+        List<List<String>> chunks = CollectorUtils.chunks(groupIds, admins.size());
+        Map<String, KafkaFuture<ConsumerGroupDescription>> describeFutures = new HashMap<>(groupIds.size());
+        Map<String, KafkaFuture<Map<TopicPartition, OffsetAndMetadata>>> offsetFutures = new HashMap<>(groupIds.size());
+
+        for (int i = 0; i < chunks.size(); i++) {
+            Admin admin = admins.get(i);
+            List<String> chunk = chunks.get(i);
+            describeFutures.putAll(admin.describeConsumerGroups(chunk).describedGroups());
+
+            Map<String, ListConsumerGroupOffsetsSpec> req = new HashMap<>();
+            for (String gid : chunk) {
+                req.put(gid, new ListConsumerGroupOffsetsSpec());
+            }
+            ListConsumerGroupOffsetsResult result = admin.listConsumerGroupOffsets(req);
+            for (String gid : chunk) {
+                offsetFutures.put(gid, result.partitionsToOffsetAndMetadata(gid));
+            }
+        }
+
+        Map<String, ConsumerGroupDescription> descriptions =  CollectorUtils.resolveAll(describeFutures, "consumer group");
+
         for (Map.Entry<String, ConsumerGroupDescription> e : descriptions.entrySet()) {
             members.put(e.getKey(), e.getValue().members().size());
             states.put(new ConsumerGroupStateKey(
                     e.getKey(), e.getValue().groupState().toString()), true);
         }
 
-        Map<String, ListConsumerGroupOffsetsSpec> req = new HashMap<>();
-        for (String gid : groupIds) {
-            req.put(gid, new ListConsumerGroupOffsetsSpec());
-        }
+        ConsumerGroupData data = withCommitted(members, states,
+                CollectorUtils.resolveAll(offsetFutures, "committed offsets for group"));
 
-        // Per-group futures rather than all(), for the same reason as describeConsumerGroups.
-        ListConsumerGroupOffsetsResult result = admin.listConsumerGroupOffsets(req);
-        Map<String, KafkaFuture<Map<TopicPartition, OffsetAndMetadata>>> futures =
-                new HashMap<>(groupIds.size());
-        for (String gid : groupIds) {
-            futures.put(gid, result.partitionsToOffsetAndMetadata(gid));
-        }
+        LOGGER.debug("Described and fetched the offsets of {} groups in {} chunk(s) in {} ms", groupIds.size(),
+                chunks.size(), CollectorUtils.msSince(fetchStartNs));
 
-        return withCommitted(members, states, CollectorUtils.resolveAll(futures, "committed offsets for group"));
+        return data;
     }
 
     private static ConsumerGroupData withCommitted(Map<String, Integer> members,
@@ -199,7 +228,7 @@ final class ConsumerGroupCollector {
      * is reported is all the arithmetic needs from it, and a narrower parameter is one a test can
      * supply without a back door into the config object.
      *
-     * @param groups      what {@link #collect(Admin, SovaConfig)} returned
+     * @param groups      what {@link #collect(List, SovaConfig)} returned
      * @param topicFilter {@code true} for topics that should be reported
      * @param topicData   topic data from the same cycle, used for high-water marks
      * @return assembled consumer group data
@@ -214,6 +243,7 @@ final class ConsumerGroupCollector {
             collectGroup(g.getKey(), g.getValue(), topicFilter, topicData,
                     currentOffsets, currentOffsetSums, lags, lagSums);
         }
+
         return new ConsumerGroupData(groups.members(), groups.states(), Map.of(),
                 currentOffsets, currentOffsetSums, lags, lagSums);
     }
@@ -239,6 +269,7 @@ final class ConsumerGroupCollector {
             Map<ConsumerGroupTopicKey, Long> lagSums) {
 
         Map<String, Map<Integer, Long>> committedByTopic = new HashMap<>();
+
         for (Map.Entry<TopicPartition, OffsetAndMetadata> e : offsets.entrySet()) {
             String topic = e.getKey().topic();
             // A null value means the group has no committed offset for this partition. With our
@@ -269,6 +300,7 @@ final class ConsumerGroupCollector {
             }
 
             ConsumerGroupTopicKey cgTKey = new ConsumerGroupTopicKey(gid, topic);
+
             for (int partition = 0; partition < partitionCount; partition++) {
                 ConsumerGroupTopicPartitionKey cgTpKey = new ConsumerGroupTopicPartitionKey(
                         gid, topic, String.valueOf(partition));

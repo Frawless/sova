@@ -106,12 +106,29 @@ final class MetricsSnapshotRenderer {
                 "Current Approximate Lag of a ConsumerGroup at Topic for all partitions.",
                 s.consumerGroupLagSums(), MetricsSnapshotRenderer::consumerGroupTopicLabels, Long::doubleValue))
             .metricSnapshot(consumerGroupStates(s.consumerGroupStates()))
-            .metricSnapshot(scalar("sova_last_successful_collection_timestamp_seconds",
-                "Unix timestamp of the last successful metrics collection cycle, "
-                    + "or 0 if none has completed.",
-                s.collectedAtMs() / 1000.0))
+            .metricSnapshot(lastCollection(s))
             .metricSnapshot(buildInfo)
             .build();
+    }
+
+    /**
+     * Builds the families that are not Kafka data: the last collection time and the build info.
+     * The pre-rendered response writes the Kafka families with {@link SnapshotTextWriter} and
+     * these, which sort after them, with the library.
+     *
+     * @param s         the collected values for one cycle
+     * @param buildInfo the constant build-info family, built once at startup
+     * @return the families
+     */
+    static MetricSnapshots sovaFamilies(MetricSnapshot s, InfoSnapshot buildInfo) {
+        return MetricSnapshots.of(lastCollection(s), buildInfo);
+    }
+
+    private static GaugeSnapshot lastCollection(MetricSnapshot s) {
+        return scalar("sova_last_successful_collection_timestamp_seconds",
+            "Unix timestamp of the last successful metrics collection cycle, "
+                + "or 0 if none has completed.",
+            s.collectedAtMs() / 1000.0);
     }
 
     /**
@@ -153,6 +170,7 @@ final class MetricsSnapshotRenderer {
         GaugeSnapshot.Builder builder = GaugeSnapshot.builder()
             .name(name)
             .help(help);
+
         for (Map.Entry<K, V> entry : source.entrySet()) {
             builder.dataPoint(GaugeSnapshot.GaugeDataPointSnapshot.builder()
                 .labels(labelsOf.apply(entry.getKey()))
@@ -173,12 +191,14 @@ final class MetricsSnapshotRenderer {
         GaugeSnapshot.Builder builder = GaugeSnapshot.builder()
             .name("kafka_broker_info")
             .help("Information about the Kafka Broker.");
+
         for (Map.Entry<String, String> entry : brokerAddresses.entrySet()) {
             builder.dataPoint(GaugeSnapshot.GaugeDataPointSnapshot.builder()
                 .labels(Labels.of(LABEL_ID, entry.getKey(), LABEL_ADDRESS, entry.getValue()))
                 .value(1)
                 .build());
         }
+
         return builder.build();
     }
 
@@ -193,6 +213,7 @@ final class MetricsSnapshotRenderer {
         GaugeSnapshot.Builder builder = GaugeSnapshot.builder()
             .name("kafka_consumergroup_state")
             .help("The state of a consumer group.");
+
         for (Map.Entry<ConsumerGroupStateKey, Boolean> entry : states.entrySet()) {
             if (Boolean.TRUE.equals(entry.getValue())) {
                 builder.dataPoint(GaugeSnapshot.GaugeDataPointSnapshot.builder()
@@ -204,6 +225,7 @@ final class MetricsSnapshotRenderer {
                     .build());
             }
         }
+
         return builder.build();
     }
 

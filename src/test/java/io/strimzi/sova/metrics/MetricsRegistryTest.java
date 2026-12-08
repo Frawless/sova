@@ -4,13 +4,17 @@
  */
 package io.strimzi.sova.metrics;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
+import io.strimzi.sova.http.CapturingAppender;
 import io.strimzi.sova.metrics.MetricSnapshot.ConsumerGroupStateKey;
 import io.strimzi.sova.metrics.MetricSnapshot.ConsumerGroupTopicKey;
 import io.strimzi.sova.metrics.MetricSnapshot.ConsumerGroupTopicPartitionKey;
@@ -22,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import static io.strimzi.sova.metrics.TestSnapshots.scrape;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -86,7 +91,8 @@ class MetricsRegistryTest {
                 "sova_last_successful_collection_timestamp_seconds",
                 "sova_build",
                 "sova_collection_failures",
-                "sova_collection_duration_seconds")) {
+                "sova_collection_duration_seconds",
+                "sova_render_duration_seconds")) {
             assertTrue(actualNames.contains(name),
                     "Expected metric '" + name + "' not found among registered names: " + actualNames);
         }
@@ -178,6 +184,47 @@ class MetricsRegistryTest {
                 "build info must be exported before the first cycle, got:\n" + scraped);
         assertTrue(scraped.contains("sova_last_successful_collection_timestamp_seconds 0.0"),
                 "a never-collected exporter must read 0, not the current time. Scrape was:\n" + scraped);
+    }
+
+    /**
+     * A cycle whose render throws must leave the previous prepared response in place, and the
+     * render loop must keep going, so the next cycle is rendered as usual.
+     *
+     * @throws InterruptedException if interrupted while waiting for the render
+     */
+    @Test
+    void aFailedRenderKeepsServingThePreviousResponse() throws InterruptedException {
+        MetricsRegistry prerendering = new MetricsRegistry();
+        RenderedResponse previous = prerendering.rendered();
+        CapturingAppender log = CapturingAppender.attachedTo(MetricsRegistry.class);
+        try {
+            // A missing family makes the render throw
+            prerendering.update(TestSnapshots.builder().brokerAddresses(null).collectedAtMs(1_000L).build());
+            awaitTrue(() -> log.messages().stream().anyMatch(m -> m.contains("Rendering the scrape response failed")));
+            assertSame(previous, prerendering.rendered());
+
+            prerendering.update(TestSnapshots.builder().collectedAtMs(2_000L).build());
+            awaitTrue(() -> prerendering.rendered().collectedAtMs() == 2_000L);
+        } finally {
+            log.detach();
+        }
+    }
+
+    /**
+     * The latest cycle can be rendered on demand, on the calling thread, as the collection perf IT
+     * does to measure it.
+     *
+     * @throws IOException if decompressing the rendered text fails
+     */
+    @Test
+    void renderCurrentRendersTheLatestCycle() throws IOException {
+        registry.update(snapshotForTopic("livetopic"));
+
+        RenderedResponse rendered = registry.renderCurrent();
+
+        ByteArrayOutputStream text = new ByteArrayOutputStream();
+        rendered.writeText(text);
+        assertTrue(text.toString(StandardCharsets.UTF_8).contains("topic=\"livetopic\""), text::toString);
     }
 
     /**
@@ -317,12 +364,14 @@ class MetricsRegistryTest {
     void scrapesALargeClusterWithoutFailing() throws IOException {
         Map<TopicPartition, Long> offsets = new HashMap<>();
         Map<String, Integer> partitionCounts = new HashMap<>();
+
         for (int topic = 0; topic < 100; topic++) {
             partitionCounts.put("topic-" + topic, 100);
             for (int partition = 0; partition < 100; partition++) {
                 offsets.put(new TopicPartition("topic-" + topic, partition), 1L);
             }
         }
+
         registry.update(TestSnapshots.builder()
                 .brokerCount(3)
                 .topicPartitionCounts(partitionCounts)
@@ -342,6 +391,7 @@ class MetricsRegistryTest {
         TopicPartition tp = new TopicPartition("t", 0);
         ConsumerGroupTopicPartitionKey cgTpKey = new ConsumerGroupTopicPartitionKey("g", "t", "0");
         ConsumerGroupTopicKey cgTKey = new ConsumerGroupTopicKey("g", "t");
+
         return TestSnapshots.builder()
                 .brokerCount(1)
                 .brokerAddresses(Map.of("0", "broker0:9092"))
@@ -367,6 +417,7 @@ class MetricsRegistryTest {
      */
     private static MetricSnapshot snapshotForTopic(String topic) {
         TopicPartition tp = new TopicPartition(topic, 0);
+
         return TestSnapshots.builder()
                 .brokerCount(1)
                 .brokerAddresses(Map.of("0", "broker0:9092"))
@@ -387,6 +438,7 @@ class MetricsRegistryTest {
     private static MetricSnapshot snapshotForGroup(String group) {
         ConsumerGroupTopicPartitionKey cgtp = new ConsumerGroupTopicPartitionKey(group, "t", "0");
         ConsumerGroupTopicKey cgt = new ConsumerGroupTopicKey(group, "t");
+
         return TestSnapshots.builder()
                 .brokerCount(1)
                 .members(Map.of(group, 1))
@@ -407,6 +459,7 @@ class MetricsRegistryTest {
      */
     private static MetricSnapshot snapshotForGeneration(int generation) {
         TopicPartition tp = new TopicPartition("t", 0);
+
         return TestSnapshots.builder()
                 .brokerCount(generation)
                 .topicPartitionCounts(Map.of("t", generation))
@@ -414,5 +467,13 @@ class MetricsRegistryTest {
                 .currentOffsets(Map.of(tp, (long) generation))
                 .oldestOffsets(Map.of(tp, (long) generation))
                 .build();
+    }
+
+    private static void awaitTrue(BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 10_000;
+        while (!condition.getAsBoolean()) {
+            assertTrue(System.currentTimeMillis() < deadline, "the condition was not met in time");
+            Thread.sleep(10);
+        }
     }
 }

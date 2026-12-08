@@ -35,12 +35,16 @@ public final class SovaConfig {
     private static final String ENV_METRICS_PORT = "STRIMZI_METRICS_PORT";
     private static final String ENV_MANAGEMENT_PORT = "STRIMZI_MANAGEMENT_PORT";
     private static final String ENV_COLLECT_INTERVAL_MS = "STRIMZI_COLLECT_INTERVAL_MS";
+    private static final String ENV_ADMIN_CLIENT_POOL_SIZE = "STRIMZI_ADMIN_CLIENT_POOL_SIZE";
 
     // Defaults, shared by the environment constructor and the test constructor.
     private static final String DEFAULT_REGEX = ".*";
     private static final int DEFAULT_METRICS_PORT = 9404;
     private static final int DEFAULT_MANAGEMENT_PORT = 8080;
     private static final long DEFAULT_COLLECT_INTERVAL_MS = 30000L;
+    private static final int DEFAULT_ADMIN_CLIENT_POOL_SIZE = 4;
+    /** Each client is a network thread and a connection to every broker it talks to. */
+    private static final int MAX_ADMIN_CLIENT_POOL_SIZE = 32;
 
     /**
      * Number of {@code default.api.timeout.ms} periods one collection cycle may take.
@@ -127,6 +131,14 @@ public final class SovaConfig {
     private final long adminApiTimeoutMs;
 
     /**
+     * Number of {@code Admin} clients the collection splits its large calls over: describing the
+     * topics and consumer groups, and fetching their offsets. A single client sends one request at
+     * a time to each broker, so more clients let those calls proceed in parallel.
+     * Env var: {@code STRIMZI_ADMIN_CLIENT_POOL_SIZE}. Default: {@code 4}. Range: 1 to 32.
+     */
+    private final int adminClientPoolSize;
+
+    /**
      * Package-private constructor for tests — allows direct field injection without reading
      * environment variables.
      */
@@ -141,6 +153,7 @@ public final class SovaConfig {
         this.managementPort = DEFAULT_MANAGEMENT_PORT;
         this.collectIntervalMs = DEFAULT_COLLECT_INTERVAL_MS;
         this.adminApiTimeoutMs = effectiveAdminApiTimeoutMs(kafkaAdminClientConfiguration);
+        this.adminClientPoolSize = DEFAULT_ADMIN_CLIENT_POOL_SIZE;
     }
 
     /**
@@ -194,6 +207,9 @@ public final class SovaConfig {
         }
         collectIntervalMs = parsePositiveLongOrThrow(ENV_COLLECT_INTERVAL_MS,
                 getEnv(env, ENV_COLLECT_INTERVAL_MS, String.valueOf(DEFAULT_COLLECT_INTERVAL_MS)));
+        adminClientPoolSize = parseIntInRangeOrThrow(ENV_ADMIN_CLIENT_POOL_SIZE,
+                getEnv(env, ENV_ADMIN_CLIENT_POOL_SIZE, String.valueOf(DEFAULT_ADMIN_CLIENT_POOL_SIZE)),
+                1, MAX_ADMIN_CLIENT_POOL_SIZE);
     }
 
     private static void requireBootstrapServers(Properties adminClientConfig) {
@@ -334,6 +350,25 @@ public final class SovaConfig {
         return parsed;
     }
 
+    /**
+     * Parses an int within a range, reporting the environment variable that carried it.
+     *
+     * @param envVarName the variable the value came from, used in the failure message
+     * @param value      the raw value
+     * @param min        the smallest allowed value
+     * @param max        the largest allowed value
+     * @return the parsed int
+     * @throws IllegalStateException if the value is not a number or is out of range
+     */
+    static int parseIntInRangeOrThrow(String envVarName, String value, int min, int max) {
+        long parsed = parseLongOrThrow(envVarName, value);
+        if (parsed < min || parsed > max) {
+            throw new IllegalStateException(
+                    "Invalid value in " + envVarName + ": " + value + " (must be " + min + "-" + max + ")");
+        }
+        return (int) parsed;
+    }
+
     /** @return compiled consumer-group include pattern */
     public Pattern getGroupPattern() {
         return groupRegex;
@@ -393,6 +428,11 @@ public final class SovaConfig {
         return CYCLE_API_CALLS * adminApiTimeoutMs;
     }
 
+    /** @return number of {@code Admin} clients the collection splits its large calls over */
+    public int getAdminClientPoolSize() {
+        return adminClientPoolSize;
+    }
+
     @Override
     public String toString() {
         return "SovaConfig{" +
@@ -404,8 +444,9 @@ public final class SovaConfig {
             "\n\tmetricsPort=" + metricsPort +
             "\n\tmanagementPort=" + managementPort +
             "\n\tcollectIntervalMs=" + collectIntervalMs +
-            "\n\tadminApiTimeoutMs=" + getAdminApiTimeoutMs() +
+            "\n\tadminApiTimeoutMs=" + adminApiTimeoutMs +
             "\n\tcollectTimeoutMs=" + getCollectTimeoutMs() +
+            "\n\tadminClientPoolSize=" + adminClientPoolSize +
             '}';
     }
 }

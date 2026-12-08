@@ -5,12 +5,14 @@
 package io.strimzi.sova.metrics.collectors;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeoutException;
 
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import io.strimzi.sova.metrics.MetricSnapshot;
 import io.strimzi.sova.metrics.MetricsRegistry;
 import org.apache.kafka.clients.admin.Admin;
@@ -44,19 +46,26 @@ import io.strimzi.sova.metrics.collectors.TopicCollector.TopicData;
 public class MetricsCollector {
     private static final Logger LOGGER = LoggerFactory.getLogger(MetricsCollector.class);
 
-    private final Admin admin;
+    private final List<Admin> admins;
     private final MetricsRegistry registry;
     private final SovaConfig config;
 
     /**
-     * Constructs a collector with the given dependencies.
+     * Constructs a collector with a pool of Admin clients. The topic and group branches split
+     * their large calls over the pool, see {@link io.strimzi.sova.kafka.KafkaAdminClient#createPool}.
      *
-     * @param admin    Kafka AdminClient
+     * @param admins   Kafka AdminClients, at least one
      * @param registry Prometheus metrics registry
      * @param config   application configuration
      */
-    public MetricsCollector(Admin admin, MetricsRegistry registry, SovaConfig config) {
-        this.admin = admin;
+    @SuppressFBWarnings(value = "CT_CONSTRUCTOR_THROW", justification = "Not final only so that "
+        + "MetricsCollectorThreadingTest can override collectInternal(); the class has no finalizer and a "
+        + "partially built instance holds nothing it could leak, so the finalizer attack does not apply")
+    public MetricsCollector(List<Admin> admins, MetricsRegistry registry, SovaConfig config) {
+        if (admins.isEmpty()) {
+            throw new IllegalArgumentException("At least one Admin client is needed");
+        }
+        this.admins = admins;
         this.registry = registry;
         this.config = config;
     }
@@ -135,11 +144,11 @@ public class MetricsCollector {
         // shutdown, never races a thread left over from this one.
         try (ExecutorService branches = Executors.newVirtualThreadPerTaskExecutor()) {
             try {
-                Future<BrokerData> broker = branches.submit(() -> BrokerCollector.collect(admin));
+                Future<BrokerData> broker = branches.submit(() -> BrokerCollector.collect(admins.get(0)));
                 Future<TopicData> topics =
-                    branches.submit(() -> TopicCollector.collect(admin, config));
+                    branches.submit(() -> TopicCollector.collect(admins, config));
                 Future<ConsumerGroupData> groups =
-                    branches.submit(() -> ConsumerGroupCollector.collect(admin, config));
+                    branches.submit(() -> ConsumerGroupCollector.collect(admins, config));
 
                 // Every wait is bounded by one deadline for the whole cycle, so a branch stuck in
                 // the AdminClient cannot hold the cycle, and with it the schedule, forever.
@@ -177,7 +186,7 @@ public class MetricsCollector {
                 System.currentTimeMillis())
         );
 
-        long durationMs = (System.nanoTime() - startNs) / 1_000_000;
+        long durationMs = CollectorUtils.msSince(startNs);
         LOGGER.debug("Collection cycle complete in {} ms: {} brokers, {} topics, {} partitions, {} groups",
             durationMs, brokerData.brokerCount(), topicData.topicPartitionCounts()
                 .size(),
