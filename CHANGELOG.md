@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.3.0
+
 ## 0.2.0
 
 - Allow users to define size of pool used for Admin clients to run Kafka metrics collection in parallel. 
